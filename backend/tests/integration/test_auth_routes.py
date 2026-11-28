@@ -1,22 +1,19 @@
-"""Integration tests for auth routes (US-01).
+"""Integration tests for auth routes (US-01 & Google OAuth extension).
 
 These tests spin up the real FastAPI app but swap the database for an
 async SQLite in-memory DB so they run without a live PostgreSQL.
-
-Coverage:
-    POST /api/v1/auth/signup    — happy path, duplicate email (409)
-    POST /api/v1/auth/login     — correct credentials (200), wrong password (401)
-    POST /api/v1/auth/refresh   — valid refresh token (200)
-    GET  /api/v1/auth/me        — authenticated (200), no Authorization header (403)
 """
 
 from collections.abc import AsyncGenerator, Generator
+from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
 
+from app.auth.tokens import create_email_verification_token
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
@@ -26,7 +23,12 @@ from app.main import app
 # ---------------------------------------------------------------------------
 
 _SQLITE_URL = "sqlite+aiosqlite:///:memory:"
-_engine = create_async_engine(_SQLITE_URL, echo=False)
+_engine = create_async_engine(
+    _SQLITE_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+    echo=False,
+)
 _TestSessionFactory = async_sessionmaker(_engine, expire_on_commit=False)
 
 
@@ -75,12 +77,13 @@ def _patch_settings(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, No
     monkeypatch.setenv("JWT_ALGORITHM", "HS256")
     monkeypatch.setenv("ACCESS_TOKEN_EXPIRE_MINUTES", "15")
     monkeypatch.setenv("REFRESH_TOKEN_EXPIRE_DAYS", "7")
-    yield
+    with patch("app.workers.tasks.send_verification_email.delay"):
+        yield
     cfg.get_settings.cache_clear()
 
 
 # ---------------------------------------------------------------------------
-# Common test payload
+# Common test payload & helper
 # ---------------------------------------------------------------------------
 
 _SIGNUP_PAYLOAD = {
@@ -91,18 +94,28 @@ _SIGNUP_PAYLOAD = {
 }
 
 
+async def _signup_and_verify(client: AsyncClient, payload: dict) -> dict[str, str]:
+    """Helper: sign up a user and verify their email via /verify-email endpoint."""
+    signup_resp = await client.post("/api/v1/auth/signup", json=payload)
+    data = signup_resp.json()
+    user_id = data["user_id"]
+    token = create_email_verification_token(str(user_id), payload["email"])
+    verify_resp = await client.post("/api/v1/auth/verify-email", json={"token": token})
+    return verify_resp.json()
+
+
 # ---------------------------------------------------------------------------
 # Signup tests
 # ---------------------------------------------------------------------------
 
 
-async def test_signup_returns_201_and_tokens(client: AsyncClient) -> None:
+async def test_signup_returns_201_and_requires_email_verification(client: AsyncClient) -> None:
     resp = await client.post("/api/v1/auth/signup", json=_SIGNUP_PAYLOAD)
     assert resp.status_code == 201
     body = resp.json()
-    assert "access_token" in body
-    assert "refresh_token" in body
-    assert body["token_type"] == "bearer"
+    assert body["is_email_verified"] is False
+    assert body["email"] == _SIGNUP_PAYLOAD["email"]
+    assert "verify your address" in body["message"]
 
 
 async def test_signup_duplicate_email_returns_409(client: AsyncClient) -> None:
@@ -125,23 +138,28 @@ async def test_signup_short_password_returns_422(client: AsyncClient) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_login_correct_credentials_returns_200(client: AsyncClient) -> None:
-    signup_payload = {**_SIGNUP_PAYLOAD, "email": "dave@example.com"}
+async def test_login_unverified_user_returns_403(client: AsyncClient) -> None:
+    signup_payload = {**_SIGNUP_PAYLOAD, "email": "unverified-dave@example.com"}
     await client.post("/api/v1/auth/signup", json=signup_payload)
 
     resp = await client.post(
         "/api/v1/auth/login",
-        json={"email": "dave@example.com", "password": "password123"},
+        json={"email": "unverified-dave@example.com", "password": "password123"},
     )
-    assert resp.status_code == 200
-    body = resp.json()
-    assert "access_token" in body
-    assert "refresh_token" in body
+    assert resp.status_code == 403
+    assert "not been verified" in resp.json()["detail"]
+
+
+async def test_login_verified_credentials_returns_200(client: AsyncClient) -> None:
+    signup_payload = {**_SIGNUP_PAYLOAD, "email": "verified-dave@example.com"}
+    tokens = await _signup_and_verify(client, signup_payload)
+    assert "access_token" in tokens
+    assert "refresh_token" in tokens
 
 
 async def test_login_wrong_password_returns_401(client: AsyncClient) -> None:
     signup_payload = {**_SIGNUP_PAYLOAD, "email": "eve@example.com"}
-    await client.post("/api/v1/auth/signup", json=signup_payload)
+    await _signup_and_verify(client, signup_payload)
 
     resp = await client.post(
         "/api/v1/auth/login",
@@ -165,8 +183,8 @@ async def test_login_unknown_email_returns_401(client: AsyncClient) -> None:
 
 async def test_refresh_returns_new_token_pair(client: AsyncClient) -> None:
     signup_payload = {**_SIGNUP_PAYLOAD, "email": "frank@example.com"}
-    signup_resp = await client.post("/api/v1/auth/signup", json=signup_payload)
-    refresh_token = signup_resp.json()["refresh_token"]
+    tokens = await _signup_and_verify(client, signup_payload)
+    refresh_token = tokens["refresh_token"]
 
     resp = await client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_token})
     assert resp.status_code == 200
@@ -176,10 +194,9 @@ async def test_refresh_returns_new_token_pair(client: AsyncClient) -> None:
 
 
 async def test_refresh_with_access_token_returns_401(client: AsyncClient) -> None:
-    """Sending an access token to /refresh must be rejected (type confusion guard)."""
     signup_payload = {**_SIGNUP_PAYLOAD, "email": "grace@example.com"}
-    signup_resp = await client.post("/api/v1/auth/signup", json=signup_payload)
-    access_token = signup_resp.json()["access_token"]
+    tokens = await _signup_and_verify(client, signup_payload)
+    access_token = tokens["access_token"]
 
     resp = await client.post("/api/v1/auth/refresh", json={"refresh_token": access_token})
     assert resp.status_code == 401
@@ -192,33 +209,31 @@ async def test_refresh_with_access_token_returns_401(client: AsyncClient) -> Non
 
 async def test_me_authenticated_returns_user_profile(client: AsyncClient) -> None:
     signup_payload = {**_SIGNUP_PAYLOAD, "email": "heidi@example.com"}
-    signup_resp = await client.post("/api/v1/auth/signup", json=signup_payload)
-    access_token = signup_resp.json()["access_token"]
+    tokens = await _signup_and_verify(client, signup_payload)
+    access_token = tokens["access_token"]
 
     resp = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access_token}"})
     assert resp.status_code == 200
     body = resp.json()
     assert body["email"] == "heidi@example.com"
     assert body["full_name"] == "Alice Example"
+    assert body["is_email_verified"] is True
     assert "id" in body
 
 
 async def test_me_no_token_returns_401(client: AsyncClient) -> None:
-    """No Authorization header → 401. FastAPI's HTTPBearer returns 403 on older
-    versions and 401 on newer ones; we assert the actual unauthenticated status."""
     resp = await client.get("/api/v1/auth/me")
     assert resp.status_code in (401, 403)
 
 
-async def test_two_signups_without_team_name_create_distinct_teams(client):
+async def test_two_signups_without_team_name_create_distinct_teams(client: AsyncClient) -> None:
     names = []
     for email in ["default-one@example.com", "default-two@example.com"]:
         payload = {**_SIGNUP_PAYLOAD, "email": email}
         del payload["team_name"]
-        result = await client.post("/api/v1/auth/signup", json=payload)
-        assert result.status_code == 201
+        tokens = await _signup_and_verify(client, payload)
         profile = await client.get(
-            "/api/v1/auth/me", headers={"Authorization": f"Bearer {result.json()['access_token']}"}
+            "/api/v1/auth/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}
         )
         names.append(profile.json()["team"]["name"])
     assert len(set(names)) == 2
@@ -235,8 +250,8 @@ async def test_patch_me_updates_name_and_email(client: AsyncClient) -> None:
         "email": "patch-user@example.com",
         "full_name": "Original Name",
     }
-    signup_resp = await client.post("/api/v1/auth/signup", json=signup_payload)
-    token = signup_resp.json()["access_token"]
+    tokens = await _signup_and_verify(client, signup_payload)
+    token = tokens["access_token"]
 
     resp = await client.patch(
         "/api/v1/auth/me",
@@ -251,13 +266,9 @@ async def test_patch_me_updates_name_and_email(client: AsyncClient) -> None:
 
 
 async def test_patch_me_duplicate_email_returns_409(client: AsyncClient) -> None:
-    await client.post(
-        "/api/v1/auth/signup", json={**_SIGNUP_PAYLOAD, "email": "user-a@example.com"}
-    )
-    res2 = await client.post(
-        "/api/v1/auth/signup", json={**_SIGNUP_PAYLOAD, "email": "user-b@example.com"}
-    )
-    token2 = res2.json()["access_token"]
+    await _signup_and_verify(client, {**_SIGNUP_PAYLOAD, "email": "user-a@example.com"})
+    tokens2 = await _signup_and_verify(client, {**_SIGNUP_PAYLOAD, "email": "user-b@example.com"})
+    token2 = tokens2["access_token"]
 
     resp = await client.patch(
         "/api/v1/auth/me",
@@ -273,8 +284,8 @@ async def test_patch_me_change_password_success_and_login(client: AsyncClient) -
         "email": "pwd-user@example.com",
         "password": "oldpassword123",
     }
-    signup_resp = await client.post("/api/v1/auth/signup", json=signup_payload)
-    token = signup_resp.json()["access_token"]
+    tokens = await _signup_and_verify(client, signup_payload)
+    token = tokens["access_token"]
 
     resp = await client.patch(
         "/api/v1/auth/me",
@@ -302,8 +313,8 @@ async def test_patch_me_change_password_wrong_current_password_returns_400(
     client: AsyncClient,
 ) -> None:
     signup_payload = {**_SIGNUP_PAYLOAD, "email": "pwd-wrong@example.com", "password": "correct123"}
-    signup_resp = await client.post("/api/v1/auth/signup", json=signup_payload)
-    token = signup_resp.json()["access_token"]
+    tokens = await _signup_and_verify(client, signup_payload)
+    token = tokens["access_token"]
 
     resp = await client.patch(
         "/api/v1/auth/me",
@@ -322,8 +333,8 @@ async def test_patch_me_change_password_missing_current_password_returns_400(
         "email": "pwd-missing@example.com",
         "password": "correct123",
     }
-    signup_resp = await client.post("/api/v1/auth/signup", json=signup_payload)
-    token = signup_resp.json()["access_token"]
+    tokens = await _signup_and_verify(client, signup_payload)
+    token = tokens["access_token"]
 
     resp = await client.patch(
         "/api/v1/auth/me",
@@ -335,8 +346,8 @@ async def test_patch_me_change_password_missing_current_password_returns_400(
 
 async def test_patch_me_short_new_password_returns_422(client: AsyncClient) -> None:
     signup_payload = {**_SIGNUP_PAYLOAD, "email": "pwd-short@example.com", "password": "correct123"}
-    signup_resp = await client.post("/api/v1/auth/signup", json=signup_payload)
-    token = signup_resp.json()["access_token"]
+    tokens = await _signup_and_verify(client, signup_payload)
+    token = tokens["access_token"]
 
     resp = await client.patch(
         "/api/v1/auth/me",

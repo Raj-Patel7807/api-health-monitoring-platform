@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import smtplib
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -259,3 +260,83 @@ def recover_alert_deliveries() -> None:
         )
         session.commit()
         publish_pending_deliveries(session, AlertDelivery.created_at < now - timedelta(seconds=30))
+
+
+TRANSIENT_SMTP_ERRORS = (
+    smtplib.SMTPConnectError,
+    smtplib.SMTPServerDisconnected,
+    ConnectionError,
+    TimeoutError,
+    OSError,
+)
+
+
+@celery_app.task(  # type: ignore[misc]
+    bind=True,
+    name="app.workers.tasks.send_verification_email",
+    max_retries=3,
+    default_retry_delay=60,
+)
+def send_verification_email(
+    self: Task, email: str, token: str, full_name: str | None = None
+) -> bool:
+    """Send an account email verification link via SMTP.
+
+    Retries up to 3 times on transient connection/network errors with 60s delay.
+    Does not retry permanent authentication or protocol errors.
+    """
+    from app.core.config import get_settings
+    from app.services.email_sender import send_email
+
+    settings = get_settings()
+    name = full_name or "there"
+    verify_url = f"{settings.frontend_url.rstrip('/')}/verify-email?token={token}"
+
+    subject = "Verify your email address — API Health Monitor"
+    expire_hours = settings.email_verification_token_expire_hours
+    body = (
+        f"Hello {name},\n\n"
+        "Thank you for registering with API Health Monitor.\n"
+        "Please verify your email address by clicking the link below:\n\n"
+        f"{verify_url}\n\n"
+        f"This verification link is valid for {expire_hours} hours.\n"
+        "If you did not register for this account, please disregard this email.\n"
+    )
+
+    try:
+        send_email(email, subject, body)
+        logger.info("Verification email sent to %s", email)
+        return True
+    except smtplib.SMTPAuthenticationError as exc:
+        logger.error(
+            "Permanent SMTP authentication error sending verification email to %s: %s",
+            email,
+            exc,
+        )
+        raise
+    except TRANSIENT_SMTP_ERRORS as exc:
+        logger.warning(
+            "Transient network error sending verification email to %s: %s; retrying",
+            email,
+            exc,
+        )
+        raise self.retry(exc=exc, countdown=60) from exc
+    except smtplib.SMTPResponseException as exc:
+        if 400 <= exc.smtp_code < 500:
+            logger.warning(
+                "Transient SMTP error (%s) sending verification email to %s: %s; retrying",
+                exc.smtp_code,
+                email,
+                exc,
+            )
+            raise self.retry(exc=exc, countdown=60) from exc
+        logger.error(
+            "Permanent SMTP error (%s) sending verification email to %s: %s",
+            exc.smtp_code,
+            email,
+            exc,
+        )
+        raise
+    except Exception as exc:
+        logger.error("Failed to send verification email to %s: %s", email, exc)
+        raise
