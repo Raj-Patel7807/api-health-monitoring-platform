@@ -38,6 +38,14 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
 
+    # Google OAuth settings
+    google_client_id: str = ""
+    google_client_secret: str = ""
+
+    # Frontend URL & Email Verification
+    frontend_url: str = "http://localhost:5173"
+    email_verification_token_expire_hours: int = 24
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

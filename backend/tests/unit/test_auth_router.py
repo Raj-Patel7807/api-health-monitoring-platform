@@ -26,6 +26,7 @@ def _make_dummy_user(
         full_name=full_name,
         password_hash=hash_password(password),
         is_active=True,
+        is_email_verified=True,
         created_at=datetime.now(UTC),
     )
 

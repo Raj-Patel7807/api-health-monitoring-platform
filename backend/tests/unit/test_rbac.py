@@ -42,6 +42,9 @@ from app.modules.monitors.models import Monitor
 _PUBLIC_PATHS: set[str] = {
     "/api/v1/auth/signup",
     "/api/v1/auth/login",
+    "/api/v1/auth/google",
+    "/api/v1/auth/verify-email",
+    "/api/v1/auth/resend-verification",
     "/api/v1/auth/refresh",
     "/api/v1/auth/me",
     "/health",

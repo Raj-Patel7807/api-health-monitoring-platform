@@ -36,6 +36,18 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 
+class GoogleAuthRequest(BaseModel):
+    id_token: str = Field(min_length=1)
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=1)
+
+
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr
+
+
 class UpdateMeRequest(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=150)
     email: EmailStr | None = None
@@ -61,6 +73,13 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+class SignupResponse(BaseModel):
+    message: str
+    email: str
+    user_id: uuid.UUID | None = None
+    is_email_verified: bool = False
+
+
 class TeamInResponse(BaseModel):
     """Minimal team representation embedded in the /auth/me response (US-19)."""
 
@@ -76,6 +95,7 @@ class UserResponse(BaseModel):
     email: str
     full_name: str
     is_active: bool
+    is_email_verified: bool = True
     created_at: datetime
     team: TeamInResponse | None = None
 

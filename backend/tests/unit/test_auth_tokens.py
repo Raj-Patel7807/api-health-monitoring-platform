@@ -8,8 +8,10 @@ from fastapi import HTTPException
 
 from app.auth.tokens import (
     create_access_token,
+    create_email_verification_token,
     create_refresh_token,
     decode_access_token,
+    decode_email_verification_token,
     decode_refresh_token,
 )
 
@@ -101,3 +103,27 @@ def test_garbage_string_raises_401() -> None:
     with pytest.raises(HTTPException) as exc_info:
         decode_access_token("not.a.jwt")
     assert exc_info.value.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# Email verification token
+# ---------------------------------------------------------------------------
+
+
+def test_email_verification_token_round_trip() -> None:
+    token = create_email_verification_token("user-verification-1", "user@example.com")
+    payload = decode_email_verification_token(token)
+    assert payload["sub"] == "user-verification-1"
+    assert payload["email"] == "user@example.com"
+    assert payload["type"] == "email_verification"
+
+
+def test_email_verification_token_cannot_be_used_as_access_or_refresh() -> None:
+    token = create_email_verification_token("user-verification-1", "user@example.com")
+    with pytest.raises(HTTPException) as exc1:
+        decode_access_token(token)
+    assert exc1.value.status_code == 401
+
+    with pytest.raises(HTTPException) as exc2:
+        decode_refresh_token(token)
+    assert exc2.value.status_code == 401
