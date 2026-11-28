@@ -128,4 +128,50 @@ export const handlers = [
             total: items.length,
         });
     }),
+
+    // ── Auth: Google OAuth & Email Verification ─────────────────────────────
+    http.post("*/api/v1/auth/google", async ({ request }) => {
+        const body = (await request.json()) as { id_token?: string };
+        if (!body.id_token || body.id_token === "invalid") {
+            return HttpResponse.json(
+                { detail: "Invalid or expired Google ID token." },
+                { status: 401 },
+            );
+        }
+        if (body.id_token === "unverified") {
+            return HttpResponse.json(
+                {
+                    detail: "Email address is not verified with Google. Unverified accounts cannot log in.",
+                },
+                { status: 403 },
+            );
+        }
+        return HttpResponse.json({
+            access_token: "mock-google-access-token",
+            refresh_token: "mock-google-refresh-token",
+            token_type: "bearer",
+        });
+    }),
+
+    http.post("*/api/v1/auth/verify-email", async ({ request }) => {
+        const body = (await request.json()) as { token?: string };
+        if (!body.token || body.token === "invalid-token") {
+            return HttpResponse.json(
+                { detail: "Invalid or expired token." },
+                { status: 401 },
+            );
+        }
+        return HttpResponse.json({
+            access_token: "mock-verified-access-token",
+            refresh_token: "mock-verified-refresh-token",
+            token_type: "bearer",
+        });
+    }),
+
+    http.post("*/api/v1/auth/resend-verification", () => {
+        return HttpResponse.json({
+            message:
+                "If an unverified account with this email exists, a verification link has been sent.",
+        });
+    }),
 ];

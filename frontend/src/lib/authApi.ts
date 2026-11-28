@@ -67,12 +67,18 @@ async function postJson(path: string, body: unknown): Promise<Response> {
     });
 }
 
+export type SignupResult = {
+    message: string;
+    email: string;
+    is_email_verified: boolean;
+};
+
 export async function signup(
     fullName: string,
     email: string,
     password: string,
     teamName?: string,
-): Promise<void> {
+): Promise<SignupResult> {
     const response = await postJson(SIGNUP_PATH, {
         full_name: fullName,
         email,
@@ -86,27 +92,81 @@ export async function signup(
         );
         throw new Error(message);
     }
-    // API.md: 201 returns { user, team, access_token, refresh_token }
     try {
-        const data = (await response.json()) as TokenResponse & {
-            user?: unknown;
-            team?: unknown;
-        };
+        const data = (await response.json()) as SignupResult & TokenResponse;
         if (data.access_token) {
             startSession(data.access_token, data.refresh_token ?? null);
         }
+        return {
+            message:
+                data.message ??
+                "Account created. Please check your email to verify your address.",
+            email: data.email ?? email,
+            is_email_verified: data.is_email_verified ?? false,
+        };
     } catch {
-        // If the body isn't JSON (e.g. mock server), silently continue
+        return {
+            message: "Account created. Please verify your email.",
+            email,
+            is_email_verified: false,
+        };
     }
 }
 
 export async function login(email: string, password: string): Promise<void> {
     const response = await postJson(LOGIN_PATH, { email, password });
     if (!response.ok) {
-        throw new Error("Invalid email or password.");
+        const message = await extractErrorMessage(
+            response,
+            "Invalid email or password.",
+        );
+        throw new Error(message);
     }
     const data = (await response.json()) as TokenResponse;
     startSession(data.access_token, data.refresh_token ?? null);
+}
+
+export async function loginWithGoogle(idToken: string): Promise<void> {
+    const response = await postJson("/api/v1/auth/google", {
+        id_token: idToken,
+    });
+    if (!response.ok) {
+        const message = await extractErrorMessage(
+            response,
+            "Google authentication failed.",
+        );
+        throw new Error(message);
+    }
+    const data = (await response.json()) as TokenResponse;
+    startSession(data.access_token, data.refresh_token ?? null);
+}
+
+export async function verifyEmail(token: string): Promise<void> {
+    const response = await postJson("/api/v1/auth/verify-email", { token });
+    if (!response.ok) {
+        const message = await extractErrorMessage(
+            response,
+            "Email verification failed or token has expired.",
+        );
+        throw new Error(message);
+    }
+    const data = (await response.json()) as TokenResponse;
+    startSession(data.access_token, data.refresh_token ?? null);
+}
+
+export async function resendVerification(email: string): Promise<string> {
+    const response = await postJson("/api/v1/auth/resend-verification", {
+        email,
+    });
+    if (!response.ok) {
+        const message = await extractErrorMessage(
+            response,
+            "Failed to resend verification email.",
+        );
+        throw new Error(message);
+    }
+    const data = (await response.json()) as { message?: string };
+    return data.message ?? "Verification email sent.";
 }
 
 export async function getMe(): Promise<UserProfile> {

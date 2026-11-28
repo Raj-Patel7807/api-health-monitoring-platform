@@ -17,8 +17,19 @@ Use local, test, staging, and production environments. `.env.example` files cont
 | `JWT_ALGORITHM` | No | `HS256`; signing algorithm for JWT tokens. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | No | `15`; access token lifetime in minutes. |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | No | `7`; refresh token lifetime in days. |
+| `GOOGLE_CLIENT_ID` | No | Empty string; Google OAuth 2.0 Web Client ID for ID token audience validation. |
+| `GOOGLE_CLIENT_SECRET` | Yes | Empty string; Google OAuth 2.0 Client Secret (optional for frontend token flow). |
+| `FRONTEND_URL` | No | `http://localhost:5173`; base URL used to construct verification email links. |
+| `EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS` | No | `24`; validity window for email verification tokens. |
 
 The worker sends email through `SMTP_HOST` and `SMTP_PORT` (default 587) with STARTTLS. Set `EMAIL_FROM` and, for authenticated relays, `SMTP_USER` and `SMTP_PASSWORD`. Configure these in the root Compose `.env`. Generic HTTPS webhooks receive incident JSON. Set `WEBHOOK_SECRET` to include a hex HMAC-SHA256 of the request body in `X-Monitoring-Signature`.
+
+## Current frontend variables
+
+| Variable | Secret | Default / purpose |
+| --- | --- | --- |
+| `VITE_API_BASE_URL` | No | `http://localhost:8000` (or empty string in Vercel production). |
+| `VITE_GOOGLE_CLIENT_ID` | No | Empty string; Google OAuth 2.0 Client ID for the Google Identity Services button. |
 
 ## Planned variables
 
