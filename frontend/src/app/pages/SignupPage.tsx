@@ -32,7 +32,7 @@ export function SignupPage() {
                 teamName.trim() || undefined,
             );
             if (getAccessToken()) {
-                navigate("/dashboard");
+                navigate("/monitors");
             } else {
                 setSignupSuccessEmail(result.email || email);
             }
