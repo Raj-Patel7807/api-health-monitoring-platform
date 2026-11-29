@@ -18,6 +18,7 @@ from app.core.config import get_settings
 _TOKEN_TYPE_CLAIM = "type"
 _ACCESS = "access"
 _REFRESH = "refresh"
+_EMAIL_VERIFICATION = "email_verification"
 
 
 def _now_utc() -> datetime:
@@ -101,6 +102,25 @@ def decode_refresh_token(token: str) -> dict[str, Any]:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token is not a refresh token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return payload
+
+
+def create_email_verification_token(user_id: str, email: str) -> str:
+    """Create a signed email verification JWT valid for EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS."""
+    settings = get_settings()
+    delta = timedelta(hours=settings.email_verification_token_expire_hours)
+    return _build_token({"sub": str(user_id), "email": email}, _EMAIL_VERIFICATION, delta)
+
+
+def decode_email_verification_token(token: str) -> dict[str, Any]:
+    """Decode an email verification token and assert it is of type ``email_verification``."""
+    payload = _decode_raw(token)
+    if payload.get(_TOKEN_TYPE_CLAIM) != _EMAIL_VERIFICATION:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token is not a valid email verification token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return payload

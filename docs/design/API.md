@@ -80,9 +80,9 @@ Endpoints marked *not paginated* return `{ "items": [ ... ] }`.
 ## Auth  (US-01)
 
 ### `POST /auth/signup` ✅
-Creates the user, a team, and an `admin` membership in one transaction. The
-user is logged in immediately, so the **frontend stores the tokens and goes
-to the app, not back to the login page.**
+Creates the user, a team, and an `admin` membership in one transaction. The user
+is created with `is_email_verified = false`, and an email verification token is
+dispatched via Celery. The user cannot log in until their email address is verified.
 
 ```json
 // Request
@@ -93,7 +93,12 @@ to the app, not back to the login page.**
 }
 
 // 201 Response
-{ "access_token": "jwt", "refresh_token": "jwt", "token_type": "bearer" }
+{
+  "message": "Account created successfully. Please check your email to verify your account.",
+  "email": "rahul@gmail.com",
+  "user_id": "uuid",
+  "is_email_verified": false
+}
 ```
 Errors: `409` duplicate email, `422` validation.
 
@@ -106,7 +111,51 @@ Errors: `409` duplicate email, `422` validation.
 { "access_token": "jwt", "refresh_token": "jwt", "token_type": "bearer" }
 ```
 Errors: `401` "Invalid email or password." (same message for wrong email and
-wrong password), `403` "Account is disabled.", `422`.
+wrong password), `403` "Email address has not been verified. Please verify your email before logging in.", `403` "Account is disabled.", `422`.
+
+### `POST /auth/google` ✅
+Authenticates or registers a user using a verified Google OAuth 2.0 ID token.
+If the user does not exist, registers a new user with `is_email_verified = true`,
+provisions a default personal team, and assigns `admin` role. If an account with
+the email already exists without a linked `google_id`, returns 409 Conflict to
+prevent accidental or unauthorized account takeover.
+
+```json
+// Request
+{ "id_token": "google-id-token" }
+
+// 200 Response
+{ "access_token": "jwt", "refresh_token": "jwt", "token_type": "bearer" }
+```
+Errors: `401` Invalid, missing, or expired Google ID token, `403` Email address not verified with Google (`email_verified` is false), `409` Account already exists with this email using password authentication, `422` validation.
+
+### `POST /auth/verify-email` ✅
+Verifies a user's email address using the signed verification token sent to their inbox.
+On success, marks `is_email_verified = true`, sets `email_verified_at`, and returns
+an authenticated JWT session pair.
+
+```json
+// Request
+{ "token": "jwt-verification-token" }
+
+// 200 Response
+{ "access_token": "jwt", "refresh_token": "jwt", "token_type": "bearer" }
+```
+Errors: `400` "Invalid or expired verification token.", `422` validation.
+
+### `POST /auth/resend-verification` ✅
+Issues and dispatches a fresh verification link to the specified email if an
+unverified user account exists. Always returns HTTP 200 with a generic message
+to prevent user/email enumeration.
+
+```json
+// Request
+{ "email": "rahul@gmail.com" }
+
+// 200 Response
+{ "message": "If an unverified account with this email exists, a new verification link has been sent." }
+```
+Errors: `422` validation.
 
 ### `POST /auth/refresh` ✅
 ```json
@@ -116,13 +165,13 @@ wrong password), `403` "Account is disabled.", `422`.
 // 200 Response: a NEW pair. Store both tokens, replacing the old ones.
 { "access_token": "jwt", "refresh_token": "jwt", "token_type": "bearer" }
 ```
-Errors: `401` invalid/expired token, wrong token type, or user not found/inactive.
+Errors: `401` invalid/expired token, wrong token type, or user not found/inactive/unverified.
 
 ### `GET /auth/me` ✅
 Returns the current user and their role in the active team. Any authenticated user.
 ```json
 { "id": "uuid", "email": "rahul@gmail.com", "full_name": "Rahul Sharma",
-  "is_active": true, "created_at": "2026-10-01T10:00:00Z",
+  "is_active": true, "is_email_verified": true, "created_at": "2026-10-01T10:00:00Z",
   "team": { "id": "uuid", "name": "FinTech Engineering", "role": "admin" } }
 ```
 
@@ -138,7 +187,7 @@ Any authenticated user. Sensitive changes (password change) require `current_pas
 
 // 200 Response: UserResponse with active team info
 { "id": "uuid", "email": "rahul.updated@gmail.com", "full_name": "Rahul Sharma",
-  "is_active": true, "created_at": "2026-10-01T10:00:00Z",
+  "is_active": true, "is_email_verified": true, "created_at": "2026-10-01T10:00:00Z",
   "team": { "id": "uuid", "name": "FinTech Engineering", "role": "admin" } }
 ```
 Errors: `400` incorrect current password or missing current password when changing password, `409` duplicate email, `422` validation error.

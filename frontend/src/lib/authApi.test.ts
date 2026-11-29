@@ -7,7 +7,15 @@ import {
     saveTokens,
     startSession,
 } from "./auth";
-import { getMe, login, signup, updateMe } from "./authApi";
+import {
+    getMe,
+    login,
+    loginWithGoogle,
+    resendVerification,
+    signup,
+    updateMe,
+    verifyEmail,
+} from "./authApi";
 
 describe("authApi", () => {
     afterEach(() => {
@@ -238,5 +246,119 @@ describe("authApi", () => {
                 new_password: "newsecret456",
             }),
         ).rejects.toThrow("Incorrect current password.");
+    });
+
+    it("posts Google ID token and saves returned tokens on loginWithGoogle", async () => {
+        const mockFetch = vi.fn().mockResolvedValue(
+            new Response(
+                JSON.stringify({
+                    access_token: "google-access-token",
+                    refresh_token: "google-refresh-token",
+                }),
+                {
+                    status: 200,
+                    headers: { "Content-Type": "application/json" },
+                },
+            ),
+        );
+        vi.stubGlobal("fetch", mockFetch);
+
+        await loginWithGoogle("valid-google-id-token");
+
+        expect(mockFetch).toHaveBeenCalledWith(
+            "http://localhost:8000/api/v1/auth/google",
+            expect.objectContaining({
+                method: "POST",
+                body: JSON.stringify({ id_token: "valid-google-id-token" }),
+            }),
+        );
+        expect(localStorage.getItem("access_token")).toBe(
+            "google-access-token",
+        );
+        expect(localStorage.getItem("refresh_token")).toBe(
+            "google-refresh-token",
+        );
+    });
+
+    it("throws error when Google login returns 403 unverified email", async () => {
+        const mockFetch = vi.fn().mockResolvedValue(
+            new Response(
+                JSON.stringify({
+                    detail: "Email address is not verified with Google. Unverified accounts cannot log in.",
+                }),
+                {
+                    status: 403,
+                    headers: { "Content-Type": "application/json" },
+                },
+            ),
+        );
+        vi.stubGlobal("fetch", mockFetch);
+
+        await expect(loginWithGoogle("unverified-token")).rejects.toThrow(
+            "Email address is not verified with Google. Unverified accounts cannot log in.",
+        );
+    });
+
+    it("verifies email with token and saves returned tokens on verifyEmail", async () => {
+        const mockFetch = vi.fn().mockResolvedValue(
+            new Response(
+                JSON.stringify({
+                    access_token: "verified-access-token",
+                    refresh_token: "verified-refresh-token",
+                }),
+                {
+                    status: 200,
+                    headers: { "Content-Type": "application/json" },
+                },
+            ),
+        );
+        vi.stubGlobal("fetch", mockFetch);
+
+        await verifyEmail("valid-email-verification-token");
+
+        expect(mockFetch).toHaveBeenCalledWith(
+            "http://localhost:8000/api/v1/auth/verify-email",
+            expect.objectContaining({
+                method: "POST",
+                body: JSON.stringify({
+                    token: "valid-email-verification-token",
+                }),
+            }),
+        );
+        expect(localStorage.getItem("access_token")).toBe(
+            "verified-access-token",
+        );
+        expect(localStorage.getItem("refresh_token")).toBe(
+            "verified-refresh-token",
+        );
+    });
+
+    it("posts resend verification to the API", async () => {
+        const mockFetch = vi.fn().mockResolvedValue(
+            new Response(
+                JSON.stringify({
+                    message:
+                        "If an unverified account with this email exists, a verification link has been sent.",
+                }),
+                {
+                    status: 200,
+                    headers: { "Content-Type": "application/json" },
+                },
+            ),
+        );
+        vi.stubGlobal("fetch", mockFetch);
+
+        const res = await resendVerification("test@example.com");
+
+        expect(mockFetch).toHaveBeenCalledWith(
+            "http://localhost:8000/api/v1/auth/resend-verification",
+            expect.objectContaining({
+                method: "POST",
+                body: JSON.stringify({ email: "test@example.com" }),
+            }),
+        );
+        expect(res).toBe(
+            "If an unverified account with this email exists, a verification link has been sent.",
+        );
     });
 });

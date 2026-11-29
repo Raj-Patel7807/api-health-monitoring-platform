@@ -1,13 +1,15 @@
-"""Auth router — US-01 User Account Onboarding.
+"""Auth router — US-01 User Account Onboarding & Google OAuth.
 
 Endpoints
 ---------
-POST /api/v1/auth/signup    Create a user, a personal team, and an admin membership.
-POST /api/v1/auth/login     Exchange credentials for an access + refresh token pair.
-POST /api/v1/auth/refresh   Exchange a refresh token for a new access + refresh pair.
-GET  /api/v1/auth/me        Return the profile of the authenticated user.
-
-All routes are thin: validation lives in schemas, business logic stays here.
+POST /api/v1/auth/signup               Register with email/password; sends email verification link.
+POST /api/v1/auth/login                Exchange verified credentials for an access + refresh pair.
+POST /api/v1/auth/google               Exchange verified Google ID token for access + refresh pair.
+POST /api/v1/auth/verify-email         Confirm email address with token and receive JWT pair.
+POST /api/v1/auth/resend-verification  Request a fresh verification link.
+POST /api/v1/auth/refresh              Exchange a refresh token for a new access + refresh pair.
+GET  /api/v1/auth/me                   Return the profile of the authenticated user.
+PATCH /api/v1/auth/me                  Update name, email, or password.
 """
 
 import logging
@@ -21,21 +23,29 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
+from app.auth.google import verify_google_id_token
 from app.auth.password import hash_password, verify_password
 from app.auth.schemas import (
+    GoogleAuthRequest,
     LoginRequest,
     RefreshRequest,
+    ResendVerificationRequest,
     SignupRequest,
+    SignupResponse,
     TeamInResponse,
     TokenResponse,
     UpdateMeRequest,
     UserResponse,
+    VerifyEmailRequest,
 )
 from app.auth.tokens import (
     create_access_token,
+    create_email_verification_token,
     create_refresh_token,
+    decode_email_verification_token,
     decode_refresh_token,
 )
+from app.core.config import get_settings
 from app.db.models import Team, TeamMembership, TeamRole, User
 from app.db.session import get_db
 
@@ -63,14 +73,15 @@ def _make_token_pair(user: User) -> TokenResponse:
 # ---------------------------------------------------------------------------
 
 
-@router.post("/signup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/signup", response_model=SignupResponse, status_code=status.HTTP_201_CREATED)
 async def signup(
     body: SignupRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> TokenResponse:
+) -> SignupResponse:
     """Create a new user account, a personal team, and an admin membership.
 
-    Returns a JWT pair so the user is immediately logged in after signup.
+    Requires email verification: sends an email verification link and does NOT
+    grant active login tokens until the email is confirmed.
     Rejects duplicate e-mail addresses with HTTP 409.
     """
     # Check for duplicate email before touching the DB (fast fail).
@@ -85,6 +96,8 @@ async def signup(
         email=body.email,
         full_name=body.full_name,
         password_hash=hash_password(body.password),
+        is_email_verified=False,
+        email_verified_at=None,
     )
     team = Team(name=body.team_name or f"My Team {uuid.uuid4()}")
     try:
@@ -107,8 +120,134 @@ async def signup(
     db.add(TeamMembership(team_id=team.id, user_id=user.id, role=TeamRole.admin))
     await db.flush()
 
-    logger.info("New user registered: user_id=%s team_id=%s", user.id, team.id)
+    # Generate email verification token and enqueue verification email
+    token = create_email_verification_token(str(user.id), user.email)
+    try:
+        from app.workers.tasks import send_verification_email
+
+        send_verification_email.delay(user.email, token, user.full_name)
+    except Exception as exc:
+        logger.warning("Could not dispatch verification email via Celery: %s", exc)
+
+    logger.info("New user registered (unverified): user_id=%s team_id=%s", user.id, team.id)
+    return SignupResponse(
+        message=(
+            "Account created successfully. Please check your email to verify "
+            "your address before logging in."
+        ),
+        email=user.email,
+        user_id=user.id,
+        is_email_verified=False,
+    )
+
+
+@router.post("/verify-email", response_model=TokenResponse)
+async def verify_email(
+    body: VerifyEmailRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TokenResponse:
+    """Confirm a user's email address using a signed verification token.
+
+    Sets is_email_verified = True and returns JWT access + refresh tokens.
+    """
+    payload = decode_email_verification_token(body.token)
+    user_id_raw = payload.get("sub")
+    if not user_id_raw:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid verification token payload.",
+        )
+
+    try:
+        user_id = uuid.UUID(str(user_id_raw))
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid verification token subject.",
+        ) from None
+
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+
+    if user is None or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found or inactive.",
+        )
+
+    if user.is_email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email address is already verified. Please log in directly.",
+        )
+
+    user.is_email_verified = True
+    user.email_verified_at = datetime.now(UTC)
+    await db.flush()
+
+    logger.info("User verified email: user_id=%s", user.id)
     return _make_token_pair(user)
+
+
+async def _acquire_resend_cooldown(email: str, cooldown_seconds: int = 60) -> bool:
+    """Acquire a cooldown lock for resend verification using Redis.
+
+    Returns True if the request is permitted (no cooldown active), False if rate-limited.
+    Fails open (returns True) if Redis is unavailable or encounters errors.
+    """
+    settings = get_settings()
+    try:
+        import redis.asyncio as aioredis
+
+        client = aioredis.from_url(
+            settings.redis_url,
+            decode_responses=True,
+            socket_timeout=2.0,
+            socket_connect_timeout=2.0,
+        )
+        try:
+            key = f"ratelimit:resend_verification:{email.strip().lower()}"
+            acquired = await client.set(key, "1", ex=cooldown_seconds, nx=True)
+            return bool(acquired)
+        finally:
+            await client.aclose()
+    except Exception as exc:
+        logger.warning(
+            "Redis rate limit check failed for %s: %s; failing open",
+            email,
+            exc,
+        )
+        return True
+
+
+@router.post("/resend-verification")
+async def resend_verification(
+    body: ResendVerificationRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, str]:
+    """Request a new verification email for an unverified account."""
+    result = await db.execute(select(User).where(User.email == body.email))
+    user = result.scalar_one_or_none()
+
+    # Generic message regardless of user existence or cooldown to prevent enumeration
+    if user is not None and user.is_active and not user.is_email_verified:
+        allowed = await _acquire_resend_cooldown(user.email, cooldown_seconds=60)
+        if allowed:
+            token = create_email_verification_token(str(user.id), user.email)
+            try:
+                from app.workers.tasks import send_verification_email
+
+                send_verification_email.delay(user.email, token, user.full_name)
+            except Exception as exc:
+                logger.warning("Could not dispatch verification email via Celery: %s", exc)
+        else:
+            logger.info("Resend verification rate limited for email: %s", user.email)
+
+    return {
+        "message": (
+            "If an unverified account with this email exists, a verification link has been sent."
+        )
+    }
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -118,27 +257,127 @@ async def login(
 ) -> TokenResponse:
     """Exchange valid credentials for a JWT access + refresh pair.
 
-    Returns HTTP 401 for both wrong email and wrong password — deliberately
-    the same error to avoid leaking which part was incorrect (AC-01.4).
+    Returns HTTP 401 for wrong email or wrong password.
+    Returns HTTP 403 if account is disabled or email is not verified.
     """
     result = await db.execute(select(User).where(User.email == body.email))
     user = result.scalar_one_or_none()
 
     # Deliberately return the same error for wrong email and wrong password
     # to avoid leaking which part was incorrect (AC-01.4).
-    if user is None or not verify_password(body.password, user.password_hash):
+    is_valid_pw = (
+        user is not None
+        and user.password_hash is not None
+        and verify_password(body.password, user.password_hash)
+    )
+    if not is_valid_pw:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    assert user is not None
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is disabled.",
         )
 
+    if not user.is_email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Email address has not been verified. Please verify your email before logging in."
+            ),
+        )
+
+    return _make_token_pair(user)
+
+
+@router.post("/google", response_model=TokenResponse)
+async def google_login(
+    body: GoogleAuthRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TokenResponse:
+    """Authenticate via Google OAuth ID token.
+
+    Enforces that the Google account has a verified email address (email_verified = true).
+    Does NOT automatically link accounts based only on matching email addresses.
+    """
+    claims = verify_google_id_token(body.id_token)
+
+    # 1. Enforce verified email from Google
+    if not claims.get("email_verified"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Email address is not verified with Google. Unverified accounts cannot log in.",
+        )
+
+    google_sub = str(claims["sub"])
+    google_email = str(claims["email"]).lower()
+    google_name = str(claims.get("name") or google_email.split("@")[0])
+
+    # 2. Check if user already exists by google_id
+    result = await db.execute(select(User).where(User.google_id == google_sub))
+    user = result.scalar_one_or_none()
+    if user is not None:
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is disabled.",
+            )
+        return _make_token_pair(user)
+
+    # 3. User not found by google_id. Check if an account exists with this email address.
+    result = await db.execute(select(User).where(User.email == google_email))
+    existing_by_email = result.scalar_one_or_none()
+    if existing_by_email is not None:
+        # Do not automatically link existing accounts based only on matching email addresses
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "An account with this email address already exists. "
+                "Please log in with your email and password."
+            ),
+        )
+
+    # 4. New Google OAuth user registration
+    user = User(
+        email=google_email,
+        full_name=google_name,
+        google_id=google_sub,
+        password_hash=None,
+        is_email_verified=True,
+        email_verified_at=datetime.now(UTC),
+        is_active=True,
+    )
+    team = Team(name=f"{google_name}'s Team")
+
+    try:
+        db.add(user)
+        await db.flush()
+    except IntegrityError as err:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email address already exists.",
+        ) from err
+
+    try:
+        db.add(team)
+        await db.flush()
+    except IntegrityError as err:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This team name is already in use.",
+        ) from err
+
+    db.add(TeamMembership(team_id=team.id, user_id=user.id, role=TeamRole.admin))
+    await db.flush()
+
+    logger.info("New Google OAuth user registered: user_id=%s team_id=%s", user.id, team.id)
     return _make_token_pair(user)
 
 
@@ -150,7 +389,7 @@ async def refresh(
     """Exchange a valid refresh token for a new access + refresh token pair.
 
     Validates that the token is a refresh token (not an access token) and that
-    the referenced user still exists and is active.
+    the referenced user still exists, is active, and is email-verified.
     """
     payload = decode_refresh_token(body.refresh_token)
     user_id_raw = payload.get("sub")
@@ -162,6 +401,11 @@ async def refresh(
 
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found.")
+
+    if not user.is_email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Email is not verified."
+        )
 
     return _make_token_pair(user)
 
@@ -200,6 +444,7 @@ async def me(
         email=current_user.email,
         full_name=current_user.full_name,
         is_active=current_user.is_active,
+        is_email_verified=bool(current_user.is_email_verified),
         created_at=current_user.created_at,
         team=team_info,
     )
@@ -216,19 +461,22 @@ async def update_me(
     Sensitive changes (password change) require current_password verification.
     """
     if body.new_password is not None:
-        if not body.current_password:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Current password is required to set a new password.",
-            )
-        if not verify_password(body.current_password, current_user.password_hash):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Incorrect current password.",
-            )
+        if current_user.password_hash is not None:
+            if not body.current_password:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Current password is required to set a new password.",
+                )
+            if not verify_password(body.current_password, current_user.password_hash):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Incorrect current password.",
+                )
         current_user.password_hash = hash_password(body.new_password)
     elif body.current_password is not None:
-        if not verify_password(body.current_password, current_user.password_hash):
+        if current_user.password_hash is None or not verify_password(
+            body.current_password, current_user.password_hash
+        ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Incorrect current password.",
@@ -265,6 +513,7 @@ async def update_me(
         email=current_user.email,
         full_name=current_user.full_name,
         is_active=current_user.is_active,
+        is_email_verified=bool(current_user.is_email_verified),
         created_at=current_user.created_at,
         team=team_info,
     )
