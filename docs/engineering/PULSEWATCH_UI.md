@@ -53,7 +53,7 @@ Lighthouse CI checks the production build's homepage, login, and signup at a mob
 
 ## Release verification
 
-The landing page uses white route markers and corner details around the dark hero. Authentication and the workspace use the selected theme. Monitor and channel edit pages distinguish a failed request from a missing record and keep retry available. Notification channel forms page through the monitor inventory and send write-only credentials directly to the API.
+The landing page uses white route markers and corner details above a background that fades from deep charcoal to a softer gray. Sign-in uses the same fade in dark mode and a white-to-pale-mint fade in light mode. Authentication and the workspace use the selected theme. Monitor and channel edit pages distinguish a failed request from a missing record and keep retry available. Notification channel forms page through the monitor inventory and send write-only credentials directly to the API.
 
 The local release check used a fresh PostgreSQL database, Redis, the scheduler and worker, and a local SMTP inbox. It exercised account creation, verification email delivery, verification, sign-out, password sign-in, and monitor creation. The six workspace tabs fit 320 px, 390 px, and 1280 px viewports in light and dark themes. Playwright also checks navigation, role-based actions, session restoration, and responsive public pages in Chromium, Firefox, and WebKit.
 

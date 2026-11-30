@@ -1,3 +1,9 @@
+:root {
+    --public-bg-top: #191b1c;
+    --public-bg-middle: #222526;
+    --public-bg-bottom: #2c2f30;
+}
+
 .identity-mark {
     width: 32px;
     height: 32px;
@@ -7,15 +13,26 @@
 }
 
 body:has(.marketing-site) {
-    background: var(--pulse-ink);
+    background-color: var(--public-bg-top);
+}
+
+body:has(.auth-layout) {
+    background-color: light-dark(var(--pulse-white), var(--public-bg-top));
 }
 
 .marketing-site {
+    --clr-border: light-dark(#dfe3e3, #3b4041);
     color-scheme: dark;
     max-width: none;
     min-height: 100svh;
     color: var(--clr-text-primary);
-    background: var(--pulse-ink);
+    background-color: var(--public-bg-top);
+    background-image: linear-gradient(
+        to bottom,
+        var(--public-bg-top),
+        var(--public-bg-middle) 48%,
+        var(--public-bg-bottom)
+    );
     padding: 24px clamp(16px, 4vw, 60px) env(safe-area-inset-bottom);
 }
 
@@ -24,8 +41,8 @@ body:has(.marketing-site) {
     min-height: 64px;
     margin: 0 auto;
     padding: 8px 12px 8px 16px;
-    background: #131516;
-    border: 1px solid #303435;
+    background: #202223;
+    border: 1px solid var(--clr-border);
     border-radius: 16px;
 }
 
@@ -435,13 +452,13 @@ body:has(.marketing-site) {
     overflow: clip;
     padding: env(safe-area-inset-top) clamp(16px, 4.3vw, 66px)
         env(safe-area-inset-bottom);
-    background:
-        radial-gradient(
-            ellipse at 50% 104%,
-            light-dark(#eff6f5, #0f282f),
-            transparent 61%
-        ),
-        light-dark(var(--pulse-white), var(--pulse-ink));
+    background-color: light-dark(var(--pulse-white), var(--public-bg-top));
+    background-image: linear-gradient(
+        to bottom,
+        transparent,
+        light-dark(#f8faf9, var(--public-bg-middle)) 52%,
+        light-dark(#eff6f5, var(--public-bg-bottom))
+    );
 }
 
 .auth-layout .public-header {

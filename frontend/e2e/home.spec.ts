@@ -67,16 +67,18 @@ test("explores a sample and inspects an untimed failure", async ({ page }) => {
     await expect(demo.locator(".signal-stats")).toContainText("35.5 ms");
 });
 
-test("keeps the landing stage dark and applies the saved theme to sign-in", async ({
+test("fades the landing and sign-in backgrounds while respecting the account theme", async ({
     page,
 }) => {
     await page.addInitScript(() =>
         localStorage.setItem("monitor-theme", "light"),
     );
     await page.goto("/");
-    await expect(page.locator(".marketing-site")).toHaveCSS(
-        "background-color",
-        "rgb(9, 9, 10)",
+    const landing = page.locator(".marketing-site");
+    await expect(landing).toHaveCSS("background-color", "rgb(25, 27, 28)");
+    await expect(landing).toHaveCSS(
+        "background-image",
+        /linear-gradient\(.*rgb\(25, 27, 28\).*rgb\(44, 47, 48\)/,
     );
     await expect(
         page.getByRole("region", { name: "Sample monitoring workspace" }),
@@ -90,10 +92,21 @@ test("keeps the landing stage dark and applies the saved theme to sign-in", asyn
         "background-color",
         "rgb(255, 255, 255)",
     );
+    const auth = page.locator(".auth-layout");
+    await expect(auth).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(auth).toHaveCSS(
+        "background-image",
+        /linear-gradient\(.*rgb\(239, 246, 245\)/,
+    );
     await page.getByLabel("Color theme").selectOption("dark");
     await expect(page.locator(".auth-deck")).toHaveCSS(
         "background-color",
         "rgb(21, 22, 23)",
+    );
+    await expect(auth).toHaveCSS("background-color", "rgb(25, 27, 28)");
+    await expect(auth).toHaveCSS(
+        "background-image",
+        /linear-gradient\(.*rgb\(34, 37, 38\).*rgb\(44, 47, 48\)/,
     );
     await expect(page.getByRole("button", { name: "Log in" })).toHaveCSS(
         "color",
