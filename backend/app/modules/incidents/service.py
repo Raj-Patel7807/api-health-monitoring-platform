@@ -320,7 +320,7 @@ async def list_incidents(
         .where(*base_filter)
         .order_by(Incident.opened_at.desc())
         .offset(offset)
-        .limit(page_size)
+        .limit(safe_page_size)
     )
     result = await db.execute(query_stmt)
     rows = result.all()

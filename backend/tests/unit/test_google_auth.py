@@ -473,3 +473,36 @@ def test_send_verification_email_task_raises_permanent_auth_error() -> None:
         )
 
     assert not mock_retry.called
+
+
+def test_verification_email_points_to_the_configured_frontend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.workers.tasks import send_verification_email
+
+    monkeypatch.setenv("FRONTEND_URL", "https://workspace.example.test/")
+    with patch("app.services.email_sender.send_email") as delivery:
+        assert send_verification_email("team@example.com", "sample-token") is True
+    address, subject, body = delivery.call_args.args
+    assert address == "team@example.com"
+    assert "PulseWatch" in subject
+    assert "https://workspace.example.test/verify-email?token=sample-token" in body
+
+
+@pytest.mark.parametrize("code,retry", [(450, True), (550, False)])
+def test_verification_delivery_retries_only_temporary_responses(code: int, retry: bool) -> None:
+    from app.workers.tasks import send_verification_email
+
+    failure = smtplib.SMTPResponseException(code, "delivery failed")
+    with (
+        patch("app.services.email_sender.send_email", side_effect=failure),
+        patch.object(
+            send_verification_email, "retry", side_effect=RuntimeError("retry")
+        ) as schedule,
+        pytest.raises(RuntimeError if retry else smtplib.SMTPResponseException),
+    ):
+        send_verification_email("team@example.com", "token")
+    if retry:
+        schedule.assert_called_once_with(exc=failure, countdown=60)
+    else:
+        schedule.assert_not_called()

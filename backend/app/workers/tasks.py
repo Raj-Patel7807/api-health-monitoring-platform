@@ -292,11 +292,11 @@ def send_verification_email(
     name = full_name or "there"
     verify_url = f"{settings.frontend_url.rstrip('/')}/verify-email?token={token}"
 
-    subject = "Verify your email address — API Health Monitor"
+    subject = "Verify your email address — PulseWatch"
     expire_hours = settings.email_verification_token_expire_hours
     body = (
         f"Hello {name},\n\n"
-        "Thank you for registering with API Health Monitor.\n"
+        "Thank you for registering with PulseWatch.\n"
         "Please verify your email address by clicking the link below:\n\n"
         f"{verify_url}\n\n"
         f"This verification link is valid for {expire_hours} hours.\n"
@@ -314,15 +314,10 @@ def send_verification_email(
             exc,
         )
         raise
-    except TRANSIENT_SMTP_ERRORS as exc:
-        logger.warning(
-            "Transient network error sending verification email to %s: %s; retrying",
-            email,
-            exc,
-        )
-        raise self.retry(exc=exc, countdown=60) from exc
     except smtplib.SMTPResponseException as exc:
-        if 400 <= exc.smtp_code < 500:
+        if 400 <= exc.smtp_code < 500 or (
+            isinstance(exc, smtplib.SMTPConnectError) and exc.smtp_code < 400
+        ):
             logger.warning(
                 "Transient SMTP error (%s) sending verification email to %s: %s; retrying",
                 exc.smtp_code,
@@ -337,6 +332,13 @@ def send_verification_email(
             exc,
         )
         raise
+    except TRANSIENT_SMTP_ERRORS as exc:
+        logger.warning(
+            "Transient network error sending verification email to %s: %s; retrying",
+            email,
+            exc,
+        )
+        raise self.retry(exc=exc, countdown=60) from exc
     except Exception as exc:
         logger.error("Failed to send verification email to %s: %s", email, exc)
         raise
