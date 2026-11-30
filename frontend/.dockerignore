@@ -4,3 +4,5 @@ dist
 .env.*
 playwright-report
 test-results
+coverage
+.lighthouseci

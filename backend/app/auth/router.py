@@ -396,7 +396,13 @@ async def refresh(
     if not user_id_raw:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token.")
 
-    result = await db.execute(select(User).where(User.id == uuid.UUID(str(user_id_raw))))
+    try:
+        user_id = uuid.UUID(str(user_id_raw))
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token."
+        ) from None
+    result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
 
     if user is None or not user.is_active:

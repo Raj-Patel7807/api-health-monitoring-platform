@@ -5,7 +5,11 @@ let nextId = 1;
 
 export type UseToastReturn = {
     toasts: ToastMessage[];
-    addToast: (message: string, variant?: ToastVariant) => void;
+    addToast: (
+        message: string,
+        variant?: ToastVariant,
+        action?: ToastMessage["action"],
+    ) => void;
     dismissToast: (id: string) => void;
 };
 
@@ -17,10 +21,14 @@ export function useToast(): UseToastReturn {
     const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
     const addToast = useCallback(
-        (message: string, variant: ToastVariant = "info") => {
+        (
+            message: string,
+            variant: ToastVariant = "info",
+            action?: ToastMessage["action"],
+        ) => {
             const id = String(nextId++);
             setToasts((prev) => {
-                const next = [...prev, { id, message, variant }];
+                const next = [...prev, { id, message, variant, action }];
                 return next.length > 5 ? next.slice(next.length - 5) : next;
             });
         },

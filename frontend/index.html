@@ -2,23 +2,31 @@
 <html lang="en">
     <head>
         <meta charset="UTF-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+        />
         <meta
             name="description"
-            content="Distributed API Health & Incident Monitoring Platform — monitor endpoints, detect failures, and manage incidents in real time."
+            content="PulseWatch monitors API endpoints, tracks response times, and alerts your team when incidents start."
         />
-        <title>API Health Monitor</title>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <script>
+            try {
+                document.documentElement.dataset.theme =
+                    localStorage.getItem("monitor-theme") || "system";
+            } catch {
+                document.documentElement.dataset.theme = "system";
+            }
+        </script>
+        <link rel="icon" href="/pulse.svg" type="image/svg+xml" />
+        <title>PulseWatch</title>
         <link
-            href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
-            rel="stylesheet"
+            rel="preload"
+            as="font"
+            href="/fonts/inter.woff2"
+            type="font/woff2"
+            crossorigin
         />
-        <script
-            src="https://accounts.google.com/gsi/client"
-            async
-            defer
-        ></script>
     </head>
     <body>
         <div id="root"></div>

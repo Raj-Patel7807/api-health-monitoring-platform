@@ -47,21 +47,34 @@ export function GoogleSignInButton({
     const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as
         string | undefined;
 
+    const callbacks = useRef({ onSuccess, onError, disabled });
+    useEffect(() => {
+        callbacks.current = { onSuccess, onError, disabled };
+        if (containerRef.current) containerRef.current.inert = disabled;
+    }, [onSuccess, onError, disabled]);
+
     useEffect(() => {
         if (!clientId) {
             return;
         }
 
+        const container = containerRef.current;
+        let mounted = true;
         const renderGoogleButton = () => {
             if (window.google?.accounts?.id && containerRef.current) {
                 try {
                     window.google.accounts.id.initialize({
                         client_id: clientId,
                         callback: (response) => {
+                            if (!mounted || callbacks.current.disabled) return;
                             if (response.credential) {
-                                onSuccess(response.credential);
+                                callbacks.current.onSuccess(
+                                    response.credential,
+                                );
                             } else {
-                                onError("No credential returned from Google.");
+                                callbacks.current.onError(
+                                    "No credential returned from Google.",
+                                );
                             }
                         },
                     });
@@ -77,7 +90,7 @@ export function GoogleSignInButton({
                         },
                     );
                 } catch (err) {
-                    onError(
+                    callbacks.current.onError(
                         err instanceof Error
                             ? err.message
                             : "Failed to initialize Google Sign-In.",
@@ -86,18 +99,34 @@ export function GoogleSignInButton({
             }
         };
 
-        if (window.google?.accounts?.id) {
-            renderGoogleButton();
-        } else {
-            const interval = setInterval(() => {
-                if (window.google?.accounts?.id) {
-                    clearInterval(interval);
-                    renderGoogleButton();
-                }
-            }, 300);
-            return () => clearInterval(interval);
+        const existing = document.querySelector<HTMLScriptElement>(
+            "#google-identity-client",
+        );
+        const script = existing ?? document.createElement("script");
+        function unavailable() {
+            script.remove();
+            callbacks.current.onError(
+                "Google sign-in is unavailable. You can still sign in with email.",
+            );
         }
-    }, [clientId, onSuccess, onError, textType]);
+        if (window.google?.accounts?.id) renderGoogleButton();
+        else {
+            script.addEventListener("load", renderGoogleButton);
+            script.addEventListener("error", unavailable);
+            if (!existing) {
+                script.id = "google-identity-client";
+                script.src = "https://accounts.google.com/gsi/client";
+                script.async = true;
+                document.head.appendChild(script);
+            }
+        }
+        return () => {
+            mounted = false;
+            script.removeEventListener("load", renderGoogleButton);
+            script.removeEventListener("error", unavailable);
+            container?.replaceChildren();
+        };
+    }, [clientId, textType]);
 
     return (
         <div className="google-auth-wrapper">

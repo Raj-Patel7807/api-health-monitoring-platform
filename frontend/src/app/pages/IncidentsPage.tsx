@@ -1,8 +1,8 @@
+import { ErrorNotice, LoadingRows } from "../components/PageFeedback";
 import { useEffect } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-import { AppNav } from "../components/AppNav";
 import {
     formatDateTime,
     formatIncidentDuration,
@@ -35,30 +35,33 @@ export function IncidentsPage() {
     });
     const monitors = monitorsData?.items ?? [];
 
+    const monitorNames = new Map(monitors.map((m) => [m.id, m.name]));
+
     // Query incidents with status and monitor filters
-    const { data, isLoading, isError, error, refetch } = useQuery({
-        queryKey: [
-            "incidents",
-            { page, status: statusFilter, monitorId: monitorIdFilter },
-        ],
-        queryFn: () =>
-            listIncidents({
-                page,
-                pageSize: 20,
-                status: statusFilter,
-                monitorId: monitorIdFilter || undefined,
-            }),
-        placeholderData: keepPreviousData,
-        // Refresh every 20 seconds while any incident in the list is open
-        refetchInterval: (query) => {
-            const listData = query.state.data as
-                IncidentListResponse | undefined;
-            const hasOpenIncident = listData?.items?.some(
-                (i) => i.status === "open",
-            );
-            return hasOpenIncident ? 20_000 : false;
-        },
-    });
+    const { data, dataUpdatedAt, isLoading, isError, error, refetch } =
+        useQuery({
+            queryKey: [
+                "incidents",
+                { page, status: statusFilter, monitorId: monitorIdFilter },
+            ],
+            queryFn: () =>
+                listIncidents({
+                    page,
+                    pageSize: 20,
+                    status: statusFilter,
+                    monitorId: monitorIdFilter || undefined,
+                }),
+            placeholderData: keepPreviousData,
+            // Refresh every 20 seconds while any incident in the list is open
+            refetchInterval: (query) => {
+                const listData = query.state.data as
+                    IncidentListResponse | undefined;
+                const hasOpenIncident = listData?.items?.some(
+                    (i) => i.status === "open",
+                );
+                return hasOpenIncident ? 20_000 : false;
+            },
+        });
 
     useEffect(() => {
         if (error instanceof ApiError && error.status === 401) {
@@ -109,8 +112,6 @@ export function IncidentsPage() {
 
     return (
         <main className="monitors-page">
-            <AppNav />
-
             <header className="monitors-header">
                 <div className="monitors-header-text">
                     <h1>Incidents</h1>
@@ -187,34 +188,27 @@ export function IncidentsPage() {
                 </div>
 
                 {/* ── Loading State ───────────────────────────────────────── */}
-                {isLoading && (
-                    <div
-                        role="status"
-                        className="monitors-state-box"
-                        aria-live="polite"
-                    >
-                        <span className="spinner" aria-hidden="true" />
-                        <p>Loading incidents...</p>
-                    </div>
-                )}
+                {isLoading && <LoadingRows label="Loading incidents…" />}
 
                 {/* ── Error State ─────────────────────────────────────────── */}
-                {isError && (
-                    <div role="alert" className="monitors-state-box">
-                        <h2>Could not load incidents</h2>
-                        <p>
-                            {error instanceof Error
-                                ? error.message
-                                : "Something went wrong."}
-                        </p>
-                        <button
-                            type="button"
-                            className="monitors-button monitors-button--secondary"
-                            onClick={() => void refetch()}
-                        >
-                            Try again
+                {isError && data && (
+                    <p className="refresh-warning" role="alert">
+                        Refresh failed. Showing results from{" "}
+                        {new Date(dataUpdatedAt).toLocaleTimeString()}.{" "}
+                        <button type="button" onClick={() => void refetch()}>
+                            Retry
                         </button>
-                    </div>
+                    </p>
+                )}
+                {isError && !data && (
+                    <ErrorNotice
+                        title={"Could not load incidents"}
+                        description={
+                            error instanceof Error ? error.message : undefined
+                        }
+                        error={error}
+                        onRetry={() => void refetch()}
+                    />
                 )}
 
                 {/* ── Empty State ─────────────────────────────────────────── */}
@@ -242,45 +236,74 @@ export function IncidentsPage() {
                 )}
 
                 {/* ── Incidents Table ─────────────────────────────────────── */}
-                {!isLoading && !isError && !isEmpty && (
+                {!isLoading && data && !isEmpty && (
                     <>
                         <div className="monitors-table-container">
-                            <table className="monitors-table">
+                            <table
+                                role="table"
+                                data-stack
+                                className="monitors-table"
+                            >
                                 <caption className="monitors-sr-only">
                                     Incidents list
                                 </caption>
-                                <thead>
-                                    <tr>
-                                        <th scope="col">Monitor</th>
-                                        <th scope="col">Status</th>
-                                        <th scope="col">Opened</th>
-                                        <th scope="col">Duration</th>
-                                        <th scope="col">Failures</th>
-                                        <th scope="col">Actions</th>
+                                <thead role="rowgroup">
+                                    <tr role="row">
+                                        <th role="columnheader" scope="col">
+                                            Monitor
+                                        </th>
+                                        <th role="columnheader" scope="col">
+                                            Status
+                                        </th>
+                                        <th role="columnheader" scope="col">
+                                            Opened
+                                        </th>
+                                        <th role="columnheader" scope="col">
+                                            Duration
+                                        </th>
+                                        <th role="columnheader" scope="col">
+                                            Failures
+                                        </th>
+                                        <th role="columnheader" scope="col">
+                                            Actions
+                                        </th>
                                     </tr>
                                 </thead>
-                                <tbody>
+                                <tbody role="rowgroup">
                                     {items.map((incident) => {
                                         const isOpen =
                                             incident.status === "open";
                                         return (
                                             <tr
+                                                role="row"
                                                 key={incident.id}
                                                 data-testid={`incident-row-${incident.id}`}
                                             >
-                                                <td>
+                                                <td
+                                                    role="cell"
+                                                    data-label="Monitor"
+                                                >
                                                     <div className="monitors-cell-name">
                                                         <Link
                                                             to={`/incidents/${incident.id}`}
+                                                            state={{
+                                                                listSearch:
+                                                                    searchParams.toString(),
+                                                            }}
                                                             data-testid={`incident-link-${incident.id}`}
                                                         >
-                                                            {
-                                                                incident.monitor_name
-                                                            }
+                                                            {incident.monitor_name ||
+                                                                monitorNames.get(
+                                                                    incident.monitor_id,
+                                                                ) ||
+                                                                incident.monitor_id}
                                                         </Link>
                                                     </div>
                                                 </td>
-                                                <td>
+                                                <td
+                                                    role="cell"
+                                                    data-label="Status"
+                                                >
                                                     <span
                                                         className={`monitors-chip ${
                                                             isOpen
@@ -293,12 +316,18 @@ export function IncidentsPage() {
                                                             : "Resolved"}
                                                     </span>
                                                 </td>
-                                                <td>
+                                                <td
+                                                    role="cell"
+                                                    data-label="Opened"
+                                                >
                                                     {formatDateTime(
                                                         incident.opened_at,
                                                     )}
                                                 </td>
-                                                <td>
+                                                <td
+                                                    role="cell"
+                                                    data-label="Duration"
+                                                >
                                                     <span
                                                         className={
                                                             isOpen
@@ -311,15 +340,25 @@ export function IncidentsPage() {
                                                         )}
                                                     </span>
                                                 </td>
-                                                <td>
+                                                <td
+                                                    role="cell"
+                                                    data-label="Failures"
+                                                >
                                                     <span className="incidents-failures-badge">
                                                         {incident.failure_count}
                                                     </span>
                                                 </td>
-                                                <td>
+                                                <td
+                                                    role="cell"
+                                                    data-label="Actions"
+                                                >
                                                     <div className="monitors-actions-cell">
                                                         <Link
                                                             to={`/incidents/${incident.id}`}
+                                                            state={{
+                                                                listSearch:
+                                                                    searchParams.toString(),
+                                                            }}
                                                             className="monitors-edit-link"
                                                         >
                                                             View

@@ -76,8 +76,8 @@ jobs:
               run: npm ci
             - name: Build frontend
               run: npm run build
-            - name: Install Chromium
-              run: npx playwright install --with-deps chromium
+            - name: Install browser engines
+              run: npx playwright install --with-deps chromium firefox webkit
             - name: Run Playwright smoke tests
               run: npm run test:e2e
             - name: Upload browser failure details

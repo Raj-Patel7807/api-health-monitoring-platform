@@ -362,3 +362,83 @@ describe("authApi", () => {
         );
     });
 });
+
+describe("authentication service failures", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        localStorage.clear();
+    });
+    it.each([
+        null,
+        {},
+        { access_token: "" },
+        { access_token: "token", refresh_token: 2 },
+    ])("rejects an incomplete session %j", async (reply) => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => Response.json(reply)),
+        );
+        await expect(login("user@example.com", "password")).rejects.toThrow(
+            "unexpected response",
+        );
+        expect(getAccessToken()).toBeNull();
+    });
+    it("distinguishes an unavailable host from incorrect credentials", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(
+                async () =>
+                    new Response("FUNCTION_INVOCATION_FAILED", { status: 500 }),
+            ),
+        );
+        await expect(login("user@example.com", "password")).rejects.toThrow(
+            "temporarily unavailable",
+        );
+    });
+    it("does not report success if a static host serves HTML to signup", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => new Response("<html></html>")),
+        );
+        await expect(
+            signup("User", "user@example.com", "password"),
+        ).rejects.toThrow("unexpected response");
+    });
+    it("shows the backend field validation message", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () =>
+                Response.json(
+                    {
+                        error: {
+                            details: [{ msg: "Please enter a valid email." }],
+                        },
+                    },
+                    { status: 422 },
+                ),
+            ),
+        );
+        await expect(signup("User", "invalid", "password")).rejects.toThrow(
+            "Please enter a valid email.",
+        );
+    });
+    it("reports a connection error on a network failure", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+        );
+        await expect(resendVerification("user@example.com")).rejects.toThrow(
+            "Check your connection",
+        );
+    });
+    it("starts distinct local sessions on an HTTP preview", () => {
+        vi.stubGlobal("crypto", {
+            getRandomValues: crypto.getRandomValues.bind(crypto),
+        });
+        startSession("one", null);
+        const first = localStorage.getItem("login_session");
+        startSession("two", null);
+        expect(first).toMatch(/^[0-9a-f]{32}$/);
+        expect(localStorage.getItem("login_session")).not.toBe(first);
+    });
+});

@@ -30,7 +30,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     yield
 
 
-app = FastAPI(title="API Health Monitor", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="PulseWatch", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -55,6 +55,8 @@ async def validation_error_handler(_: Request, exc: RequestValidationError) -> J
     sanitized_errors = []
     for err in errors:
         cleaned = dict(err)
+        # Pydantic may attach a ValueError object that JSONResponse cannot encode.
+        cleaned.pop("ctx", None)
         loc = [str(x).lower() for x in err.get("loc", ())]
         if any(k in loc for k in ("secret_value", "password", "token")):
             if "input" in cleaned:

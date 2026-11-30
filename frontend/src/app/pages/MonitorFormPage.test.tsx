@@ -199,7 +199,7 @@ describe("MonitorFormPage", () => {
             fireEvent.click(submitBtn);
 
             expect(
-                await screen.findByRole("button", { name: "Creating..." }),
+                await screen.findByRole("button", { name: "Creating…" }),
             ).toBeDisabled();
 
             resolvePost!(
@@ -510,6 +510,27 @@ describe("MonitorFormPage", () => {
                     (call[1] as RequestInit | undefined)?.method === "PATCH",
             );
             expect(patchCall).toBeUndefined();
+        });
+
+        it("retries a transient error without showing a missing monitor", async () => {
+            vi.stubGlobal(
+                "fetch",
+                vi
+                    .fn()
+                    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+                    .mockResolvedValueOnce(Response.json(existingMonitor)),
+            );
+            renderApp("/monitors/mon-edit-1/edit");
+            expect(
+                await screen.findByRole("heading", {
+                    name: "Could not load monitor",
+                }),
+            ).toBeVisible();
+            expect(screen.queryByText("Monitor not found.")).toBeNull();
+            fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+            expect(
+                await screen.findByDisplayValue(existingMonitor.name),
+            ).toBeVisible();
         });
 
         it("404 shows Monitor not found.", async () => {

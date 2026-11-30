@@ -40,7 +40,9 @@ describe("ImportMarkdownModal", () => {
         expect(
             screen.getByText(/Import API Endpoints from Markdown/i),
         ).toBeInTheDocument();
-        const extractBtn = screen.getByText(/Extract Endpoints with AI/i);
+        const extractBtn = screen.getByRole("button", {
+            name: /Extract endpoints/i,
+        });
         expect(extractBtn).toBeDisabled();
 
         const textarea = screen.getByPlaceholderText(
@@ -95,7 +97,9 @@ describe("ImportMarkdownModal", () => {
             target: { value: "### `GET /health`\nReturns 200 OK." },
         });
 
-        const extractBtn = screen.getByText(/Extract Endpoints with AI/i);
+        const extractBtn = screen.getByRole("button", {
+            name: /Extract endpoints/i,
+        });
         fireEvent.click(extractBtn);
 
         await waitFor(() => {
@@ -116,5 +120,80 @@ describe("ImportMarkdownModal", () => {
             expect(mockBatch).toHaveBeenCalledTimes(1);
             expect(handleSuccess).toHaveBeenCalledWith(1);
         });
+    });
+    it("recovers from an empty extraction, imports an edited selection, and retains it after a failed save", async () => {
+        const api = vi.mocked(monitorsApi.extractMonitorsFromMarkdown);
+        const endpoint = {
+            name: "Status",
+            method: "GET" as const,
+            url: "https://example.com/status",
+            expected_status_code: 200,
+            timeout_seconds: 10,
+            check_interval_seconds: 60,
+            failure_threshold: 3,
+            recovery_threshold: 2,
+            description: null,
+        };
+        api.mockResolvedValueOnce({
+            endpoints: [],
+            total_found: 0,
+            warnings: [],
+            used_llm: false,
+        }).mockResolvedValueOnce({
+            endpoints: [endpoint, { ...endpoint, name: "Second" }],
+            total_found: 2,
+            warnings: ["Review the base URL"],
+            used_llm: false,
+        });
+        const batch = vi.mocked(monitorsApi.createMonitorsBatch);
+        batch
+            .mockRejectedValueOnce(new Error("offline"))
+            .mockResolvedValueOnce({ created: [], count: 1 });
+        const success = vi.fn();
+        const { container } = render(
+            <ImportMarkdownModal
+                isOpen
+                onClose={vi.fn()}
+                onSuccess={success}
+            />,
+        );
+        const file = new File(["### GET /status"], "api.md", {
+            type: "text/markdown",
+        });
+        fireEvent.change(container.querySelector("input[type=file]")!, {
+            target: { files: [file] },
+        });
+        expect(
+            await screen.findByDisplayValue("### GET /status"),
+        ).toBeVisible();
+        const extract = screen.getByRole("button", {
+            name: /extract endpoints/i,
+        });
+        fireEvent.click(extract);
+        expect(
+            await screen.findByText(/no valid api endpoints/i),
+        ).toBeVisible();
+        fireEvent.click(extract);
+        expect(await screen.findByText("Review the base URL")).toBeVisible();
+        fireEvent.click(screen.getByLabelText("Select all endpoints"));
+        expect(
+            screen.getByRole("button", { name: /confirm & add/i }),
+        ).toBeDisabled();
+        fireEvent.click(screen.getByLabelText("Select Status"));
+        fireEvent.change(screen.getByDisplayValue("Status"), {
+            target: { value: "Service status" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: /confirm & add/i }));
+        expect(
+            await screen.findByText(/failed to batch create monitors/i),
+        ).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: /confirm & add/i }));
+        await waitFor(() => expect(success).toHaveBeenCalledWith(1));
+        expect(batch).toHaveBeenLastCalledWith([
+            expect.objectContaining({
+                name: "Service status",
+                url: endpoint.url,
+            }),
+        ]);
     });
 });

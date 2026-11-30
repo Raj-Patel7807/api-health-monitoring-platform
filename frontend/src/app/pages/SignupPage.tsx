@@ -1,3 +1,6 @@
+import { PasswordField } from "../components/PasswordField";
+import { ActionButton, SuccessMark } from "../components/ActionButton";
+import { pasteTrimmed } from "../inputFormatting";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -22,12 +25,21 @@ export function SignupPage() {
 
     async function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (loading) return;
         setError(null);
+        if (!fullName.trim() || !password.trim()) {
+            setError(
+                !fullName.trim()
+                    ? "Enter your full name."
+                    : "Your password must contain a non-space character.",
+            );
+            return;
+        }
         setLoading(true);
         try {
             const result = await signup(
-                fullName,
-                email,
+                fullName.trim(),
+                email.trim(),
                 password,
                 teamName.trim() || undefined,
             );
@@ -61,7 +73,8 @@ export function SignupPage() {
     }
 
     async function handleResendEmail() {
-        if (!signupSuccessEmail) return;
+        if (!signupSuccessEmail || resending) return;
+        setError(null);
         setResending(true);
         setResendStatus(null);
         try {
@@ -83,7 +96,7 @@ export function SignupPage() {
             <main className="auth-page">
                 <div className="auth-card">
                     <div className="auth-success-icon" aria-hidden="true">
-                        ✉️
+                        <SuccessMark />
                     </div>
                     <h1>Verify your email</h1>
                     <p className="auth-sub">
@@ -95,6 +108,11 @@ export function SignupPage() {
                         your account.
                     </p>
 
+                    {error && (
+                        <p role="alert" className="auth-error">
+                            {error}
+                        </p>
+                    )}
                     {resendStatus && (
                         <p role="status" className="auth-info-message">
                             {resendStatus}
@@ -129,18 +147,24 @@ export function SignupPage() {
                     Start monitoring your APIs in minutes.
                 </p>
 
-                <div className="auth-oauth-section">
-                    <GoogleSignInButton
-                        onSuccess={(token) => void handleGoogleSuccess(token)}
-                        onError={(msg) => setError(msg)}
-                        textType="signup_with"
-                        disabled={loading}
-                    />
-                </div>
+                {import.meta.env.VITE_GOOGLE_CLIENT_ID && (
+                    <>
+                        <div className="auth-oauth-section">
+                            <GoogleSignInButton
+                                onSuccess={(token) =>
+                                    void handleGoogleSuccess(token)
+                                }
+                                onError={(msg) => setError(msg)}
+                                textType="signup_with"
+                                disabled={loading}
+                            />
+                        </div>
 
-                <div className="auth-divider" role="separator">
-                    <span>or register with email</span>
-                </div>
+                        <div className="auth-divider" role="separator">
+                            <span>or register with email</span>
+                        </div>
+                    </>
+                )}
 
                 <form
                     className="auth-form"
@@ -153,6 +177,8 @@ export function SignupPage() {
                         <input
                             id="signup-name"
                             type="text"
+                            autoComplete="name"
+                            maxLength={150}
                             placeholder="Your name"
                             value={fullName}
                             onChange={(event) =>
@@ -166,6 +192,10 @@ export function SignupPage() {
                         <input
                             id="signup-email"
                             type="email"
+                            autoComplete="email"
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            onPaste={(event) => pasteTrimmed(event, setEmail)}
                             placeholder="you@example.com"
                             value={email}
                             onChange={(event) => setEmail(event.target.value)}
@@ -173,17 +203,13 @@ export function SignupPage() {
                         />
                     </div>
                     <div className="auth-field">
-                        <label htmlFor="signup-password">Password</label>
-                        <input
+                        <PasswordField
                             id="signup-password"
-                            type="password"
-                            placeholder="At least 8 characters"
                             value={password}
-                            onChange={(event) =>
-                                setPassword(event.target.value)
-                            }
-                            required
-                            minLength={8}
+                            onChange={setPassword}
+                            autoComplete="new-password"
+                            guide
+                            placeholder="At least 8 characters"
                         />
                     </div>
                     <div className="auth-field">
@@ -191,6 +217,8 @@ export function SignupPage() {
                         <input
                             id="signup-team"
                             type="text"
+                            autoComplete="organization"
+                            maxLength={150}
                             placeholder="My Team"
                             value={teamName}
                             onChange={(event) =>
@@ -203,13 +231,15 @@ export function SignupPage() {
                             {error}
                         </p>
                     )}
-                    <button
+                    <ActionButton
                         type="submit"
                         className="auth-button"
-                        disabled={loading}
+                        pending={loading}
+                        failed={Boolean(error)}
+                        pendingLabel="Creating account…"
                     >
-                        {loading ? "Creating account..." : "Sign up"}
-                    </button>
+                        Sign up
+                    </ActionButton>
                 </form>
                 <p className="auth-footer">
                     Already have an account? <Link to="/login">Log in</Link>

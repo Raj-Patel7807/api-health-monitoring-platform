@@ -1,14 +1,15 @@
+import { apiBase } from "./apiBase";
+import { withRequestReference } from "./requestReference";
 /**
  * API functions for the Dashboard page (US-13 / S4-F1).
  *
- * The dashboard uses the monitor list for endpoint URLs and joins open incidents
- * by monitor ID.
+ * Join the monitor inventory to the dashboard observations by monitor ID.
  */
 
 import { authenticatedFetch } from "./authenticatedFetch";
 import type { DashboardMonitorRow, DashboardSummary } from "./dashboard";
 import type { Monitor } from "./monitors";
-import type { Incident } from "./incidents";
+import type { MonitorHealthStatus } from "./dashboard";
 
 export { type DashboardMonitorRow, type DashboardSummary };
 
@@ -48,16 +49,13 @@ async function buildApiError(response: Response): Promise<ApiError> {
     } catch {
         data = null;
     }
-    return new ApiError(
-        parseErrorMessage(response.status, data),
-        response.status,
+    return withRequestReference(
+        new ApiError(parseErrorMessage(response.status, data), response.status),
+        response,
     );
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const apiBase =
-        (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
-        "http://localhost:8000";
     const url = `${apiBase}/api/v1${path}`;
     let response: Response;
     try {
@@ -77,33 +75,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     return JSON.parse(text) as T;
 }
 
-/** Classify a monitor's health based on consecutive_failures field. */
-function classifyHealth(monitor: {
-    enabled: boolean;
-    consecutive_failures?: number;
-}): "healthy" | "failing" | "unknown" {
-    if (!monitor.enabled) return "unknown";
-    if ((monitor.consecutive_failures ?? 0) > 0) return "failing";
-    return "healthy";
-}
-
 export type DashboardData = {
     summary: DashboardSummary;
     rows: DashboardMonitorRow[];
 };
 
-async function listAll<T>(
-    path: string,
-    filters?: Record<string, string>,
-): Promise<T[]> {
+export async function listMonitorInventory(): Promise<Monitor[]> {
     const pageSize = 100;
-    const query = new URLSearchParams(filters);
+    const query = new URLSearchParams();
     query.set("page_size", String(pageSize));
-    const items: T[] = [];
+    const items: Monitor[] = [];
     for (let page = 1; ; page++) {
         query.set("page", String(page));
-        const result = await request<{ items: T[]; total: number }>(
-            `${path}?${query}`,
+        const result = await request<{ items: Monitor[]; total: number }>(
+            `/monitors?${query}`,
             { method: "GET" },
         );
         items.push(...result.items);
@@ -113,29 +98,34 @@ async function listAll<T>(
 }
 
 export async function getDashboardData(): Promise<DashboardData> {
-    const [monitors, openIncidents] = await Promise.all([
-        listAll<Monitor>("/monitors"),
-        listAll<Incident>("/incidents", { status: "open" }),
+    type Observation = {
+        id: string;
+        status: MonitorHealthStatus;
+        last_checked_at: string | null;
+        last_response_time_ms: number | null;
+        open_incident_id: string | null;
+    };
+    const [monitors, snapshot] = await Promise.all([
+        listMonitorInventory(),
+        request<{
+            monitors: Observation[];
+            summary: { open_incidents: number };
+        }>("/dashboard"),
     ]);
-
-    // Build a map: monitorId → incidentId for open incidents
-    const openIncidentByMonitor = new Map<string, string>();
-    for (const incident of openIncidents) {
-        if (!openIncidentByMonitor.has(incident.monitor_id)) {
-            openIncidentByMonitor.set(incident.monitor_id, incident.id);
-        }
-    }
-
-    // Build dashboard rows
-    const rows: DashboardMonitorRow[] = monitors.map((m) => ({
-        id: m.id,
-        name: m.name,
-        url: m.url,
-        health: classifyHealth(m),
-        lastCheckedAt: m.next_check_at ?? null,
-        lastResponseTimeMs: null, // Not in monitor response — would require /results
-        openIncidentId: openIncidentByMonitor.get(m.id) ?? null,
-    }));
+    const observations = new Map(snapshot.monitors.map((row) => [row.id, row]));
+    const rows: DashboardMonitorRow[] = monitors.map((m) => {
+        const observation = observations.get(m.id);
+        return {
+            id: m.id,
+            name: m.name,
+            url: m.url,
+            paused: !m.enabled,
+            health: observation?.status ?? "unknown",
+            lastCheckedAt: observation?.last_checked_at ?? null,
+            lastResponseTimeMs: observation?.last_response_time_ms ?? null,
+            openIncidentId: observation?.open_incident_id ?? null,
+        };
+    });
 
     // Sort: failing first, then unknown, then healthy
     rows.sort((a, b) => {
@@ -149,7 +139,7 @@ export async function getDashboardData(): Promise<DashboardData> {
         healthy: rows.filter((r) => r.health === "healthy").length,
         failing: rows.filter((r) => r.health === "failing").length,
         unknown: rows.filter((r) => r.health === "unknown").length,
-        openIncidents: openIncidents.length,
+        openIncidents: snapshot.summary.open_incidents,
     };
 
     return { summary, rows };

@@ -1,3 +1,6 @@
+import { validationError } from "./validationError";
+import { apiBase } from "./apiBase";
+import { withRequestReference } from "./requestReference";
 /**
  * API functions for notification channels (US-03).
  *
@@ -35,38 +38,13 @@ export class ApiError extends Error {
     }
 }
 
-function cleanMsg(raw: unknown): string {
-    if (typeof raw !== "string") return "";
-    return raw.replace(/^Value error,\s*/, "");
-}
-
 function parseErrorResponse(status: number, data: unknown): ApiError {
-    let message = "";
-    const code: string | null = null;
-    const fieldErrors: Partial<Record<string, string>> = {};
-
-    if (data && typeof data === "object") {
-        const record = data as Record<string, unknown>;
-        if (record.detail !== undefined) {
-            if (typeof record.detail === "string") {
-                message = cleanMsg(record.detail);
-            } else if (Array.isArray(record.detail)) {
-                for (const item of record.detail) {
-                    if (item && typeof item === "object") {
-                        const loc = (item as { loc?: unknown[] }).loc;
-                        const msg = cleanMsg((item as { msg?: unknown }).msg);
-                        if (Array.isArray(loc) && loc.length > 0) {
-                            const field = String(loc[loc.length - 1]);
-                            if (field && !fieldErrors[field]) {
-                                fieldErrors[field] = msg;
-                            }
-                        }
-                    }
-                }
-                if (!message) message = "Request data is invalid.";
-            }
-        }
-    }
+    const {
+        message: serverMessage,
+        code,
+        fields: fieldErrors,
+    } = validationError(data);
+    let message = serverMessage;
 
     if (!message) {
         if (status === 403) message = "You don't have permission to do that.";
@@ -87,13 +65,13 @@ async function buildApiError(response: Response): Promise<ApiError> {
     } catch {
         data = null;
     }
-    return parseErrorResponse(response.status, data);
+    return withRequestReference(
+        parseErrorResponse(response.status, data),
+        response,
+    );
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const apiBase =
-        (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
-        "http://localhost:8000";
     const url = `${apiBase}/api/v1${path}`;
     let response: Response;
     try {

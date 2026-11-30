@@ -360,3 +360,14 @@ async def test_patch_me_short_new_password_returns_422(client: AsyncClient) -> N
 async def test_patch_me_unauthenticated_returns_401(client: AsyncClient) -> None:
     resp = await client.patch("/api/v1/auth/me", json={"full_name": "Ghost"})
     assert resp.status_code in (401, 403)
+
+
+async def test_blank_signup_password_returns_a_serializable_validation_error(
+    client: AsyncClient,
+) -> None:
+    resp = await client.post("/api/v1/auth/signup", json={**_SIGNUP_PAYLOAD, "password": " " * 10})
+    assert resp.status_code == 422
+    error = resp.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["input"] == "[REDACTED]"
+    assert "blank" in error["details"][0]["msg"]

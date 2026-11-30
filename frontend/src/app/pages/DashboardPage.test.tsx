@@ -45,6 +45,7 @@ function makeMonitor(overrides: Record<string, unknown> = {}) {
         expected_status_code: 200,
         created_at: "2026-10-01T10:00:00Z",
         consecutive_failures: 0,
+        last_checked_at: "2026-10-01T10:00:00Z",
         next_check_at: "2026-10-01T10:01:00Z",
         ...overrides,
     };
@@ -65,6 +66,25 @@ function makeIncident(overrides: Record<string, unknown> = {}) {
     };
 }
 
+function snapshot(
+    monitors: ReturnType<typeof makeMonitor>[],
+    incidents: ReturnType<typeof makeIncident>[],
+) {
+    return {
+        summary: { open_incidents: incidents.length },
+        monitors: monitors
+            .filter((m) => m.enabled)
+            .map((m) => ({
+                id: m.id,
+                status: m.consecutive_failures ? "failing" : "healthy",
+                last_checked_at: m.last_checked_at,
+                last_response_time_ms: null,
+                open_incident_id:
+                    incidents.find((i) => i.monitor_id === m.id)?.id ?? null,
+            })),
+    };
+}
+
 /** Stub fetch to return monitors + incidents in parallel. */
 function stubFetch(
     monitors: ReturnType<typeof makeMonitor>[],
@@ -73,22 +93,10 @@ function stubFetch(
     vi.stubGlobal(
         "fetch",
         vi.fn().mockImplementation((url: string) => {
-            if (url.includes("/incidents")) {
+            if (url.endsWith("/dashboard"))
                 return Promise.resolve(
-                    new Response(
-                        JSON.stringify({
-                            items: incidents,
-                            page: 1,
-                            page_size: 500,
-                            total: incidents.length,
-                        }),
-                        {
-                            status: 200,
-                            headers: { "Content-Type": "application/json" },
-                        },
-                    ),
+                    Response.json(snapshot(monitors, incidents)),
                 );
-            }
             if (url.includes("/monitors")) {
                 return Promise.resolve(
                     new Response(
@@ -137,14 +145,15 @@ describe("DashboardPage", () => {
 
     // ── Loading state ──────────────────────────────────────────────────────
 
-    it("shows loading state before data resolves", () => {
+    it("shows loading state before data resolves", async () => {
         vi.stubGlobal(
             "fetch",
             vi.fn().mockImplementation(() => new Promise(() => {})), // never resolves
         );
         renderApp();
-        expect(screen.getByRole("status")).toBeInTheDocument();
-        expect(screen.getByText(/loading monitors/i)).toBeInTheDocument();
+        expect(
+            await screen.findByText(/loading monitors/i),
+        ).toBeInTheDocument();
     });
 
     // ── Summary cards ──────────────────────────────────────────────────────
@@ -277,8 +286,9 @@ describe("DashboardPage", () => {
         );
         renderApp();
 
-        const incidentLink = await screen.findByRole("link", {
-            name: /open incident for payment api/i,
+        const monitorRow = await screen.findByTestId("monitor-row-mon-1");
+        const incidentLink = within(monitorRow).getByRole("link", {
+            name: "View open incident for Payment API",
         });
         expect(incidentLink).toBeInTheDocument();
         expect(incidentLink).toHaveAttribute("href", "/incidents/inc-99");
@@ -296,8 +306,8 @@ describe("DashboardPage", () => {
 
     // ── Last-checked cell ──────────────────────────────────────────────────
 
-    it("renders dash for last-checked when next_check_at is null", async () => {
-        stubFetch([makeMonitor({ id: "mon-1", next_check_at: null })], []);
+    it("renders dash for last-checked when only the next scheduled time exists", async () => {
+        stubFetch([makeMonitor({ id: "mon-1", last_checked_at: null })], []);
         renderApp();
 
         const monitorRow = await screen.findByTestId("monitor-row-mon-1");
@@ -366,22 +376,10 @@ describe("DashboardPage", () => {
                         ),
                     );
                 }
-                if (url.includes("/incidents")) {
+                if (url.endsWith("/dashboard"))
                     return Promise.resolve(
-                        new Response(
-                            JSON.stringify({
-                                items: [],
-                                page: 1,
-                                page_size: 500,
-                                total: 0,
-                            }),
-                            {
-                                status: 200,
-                                headers: { "Content-Type": "application/json" },
-                            },
-                        ),
+                        Response.json(snapshot(monitors, [])),
                     );
-                }
                 return Promise.resolve(
                     new Response(
                         JSON.stringify({

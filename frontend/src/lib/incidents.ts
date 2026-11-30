@@ -20,16 +20,16 @@ export const CHANNEL_TYPE_LABELS: Record<ChannelType, string> = {
 };
 
 export const CHANNEL_TYPE_ICONS: Record<ChannelType, string> = {
-    slack: "🔔",
-    discord: "💬",
-    email: "✉️",
-    webhook: "🔗",
+    slack: "●",
+    discord: "●",
+    email: "●",
+    webhook: "●",
 };
 
 export type Incident = {
     id: string;
     monitor_id: string;
-    monitor_name: string;
+    monitor_name?: string;
     status: IncidentStatus;
     opened_at: string;
     resolved_at: string | null;

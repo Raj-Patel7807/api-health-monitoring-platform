@@ -1,9 +1,12 @@
+import { PasswordField } from "../components/PasswordField";
+import { ActionButton } from "../components/ActionButton";
+import { ErrorNotice, LoadingRows } from "../components/PageFeedback";
+import { pasteTrimmed } from "../inputFormatting";
 import { useState, useEffect, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { getMe, updateMe } from "../../lib/authApi";
 import { getSessionId } from "../../lib/auth";
-import { AppNav } from "../components/AppNav";
 import { ToastContainer } from "../components/Toast";
 import { useToast } from "../components/useToast";
 import "./profile.css";
@@ -19,6 +22,7 @@ export function ProfilePage() {
         isLoading,
         isError,
         error,
+        refetch,
     } = useQuery({
         queryKey: ["auth", "me", sessionId],
         queryFn: getMe,
@@ -85,6 +89,7 @@ export function ProfilePage() {
 
     const handleUpdateProfile = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
+        if (updateProfileMutation.isPending) return;
         const trimmedName = fullName.trim();
         const trimmedEmail = email.trim();
 
@@ -101,6 +106,7 @@ export function ProfilePage() {
 
     const handleChangePassword = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
+        if (changePasswordMutation.isPending) return;
         setPasswordError(null);
 
         if (!currentPassword) {
@@ -139,7 +145,6 @@ export function ProfilePage() {
 
     return (
         <div className="profile-page">
-            <AppNav />
             <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 
             <header className="profile-header">
@@ -149,14 +154,16 @@ export function ProfilePage() {
                 </p>
             </header>
 
-            {isLoading && <p role="status">Loading profile...</p>}
-
+            {isLoading && <LoadingRows label="Loading profile…" />}
             {isError && (
-                <p role="alert" className="profile-error">
-                    {error instanceof Error
-                        ? error.message
-                        : "Failed to load profile."}
-                </p>
+                <ErrorNotice
+                    title="Could not load profile."
+                    description={
+                        error instanceof Error ? error.message : undefined
+                    }
+                    error={error}
+                    onRetry={() => void refetch()}
+                />
             )}
 
             {user && (
@@ -262,6 +269,10 @@ export function ProfilePage() {
                                 <input
                                     id="profile-email-input"
                                     type="email"
+                                    autoComplete="email"
+                                    onPaste={(event) =>
+                                        pasteTrimmed(event, setEmail)
+                                    }
                                     className="profile-input"
                                     value={email}
                                     onChange={(e) => setEmail(e.target.value)}
@@ -270,15 +281,16 @@ export function ProfilePage() {
                                 />
                             </div>
 
-                            <button
+                            <ActionButton
                                 type="submit"
                                 className="profile-button"
-                                disabled={updateProfileMutation.isPending}
+                                pending={updateProfileMutation.isPending}
+                                success={updateProfileMutation.isSuccess}
+                                failed={updateProfileMutation.isError}
+                                pendingLabel="Saving…"
                             >
-                                {updateProfileMutation.isPending
-                                    ? "Saving..."
-                                    : "Save Details"}
-                            </button>
+                                Save Details
+                            </ActionButton>
                         </form>
                     </section>
 
@@ -294,57 +306,33 @@ export function ProfilePage() {
                             data-testid="change-password-form"
                         >
                             <div className="profile-form-group">
-                                <label htmlFor="profile-current-password">
-                                    Current Password
-                                </label>
-                                <input
+                                <PasswordField
                                     id="profile-current-password"
-                                    type="password"
-                                    className="profile-input"
                                     value={currentPassword}
-                                    onChange={(e) =>
-                                        setCurrentPassword(e.target.value)
-                                    }
-                                    required
-                                    placeholder="Enter your current password"
+                                    onChange={setCurrentPassword}
+                                    label="Current Password"
+                                    autoComplete="current-password"
                                 />
                             </div>
 
                             <div className="profile-form-group">
-                                <label htmlFor="profile-new-password">
-                                    New Password
-                                </label>
-                                <input
+                                <PasswordField
                                     id="profile-new-password"
-                                    type="password"
-                                    className="profile-input"
                                     value={newPassword}
-                                    onChange={(e) =>
-                                        setNewPassword(e.target.value)
-                                    }
-                                    required
-                                    minLength={8}
-                                    maxLength={128}
-                                    placeholder="At least 8 characters"
+                                    onChange={setNewPassword}
+                                    label="New Password"
+                                    autoComplete="new-password"
+                                    guide
                                 />
                             </div>
 
                             <div className="profile-form-group">
-                                <label htmlFor="profile-confirm-password">
-                                    Confirm New Password
-                                </label>
-                                <input
+                                <PasswordField
                                     id="profile-confirm-password"
-                                    type="password"
-                                    className="profile-input"
                                     value={confirmPassword}
-                                    onChange={(e) =>
-                                        setConfirmPassword(e.target.value)
-                                    }
-                                    required
-                                    minLength={8}
-                                    maxLength={128}
-                                    placeholder="Re-enter your new password"
+                                    onChange={setConfirmPassword}
+                                    label="Confirm New Password"
+                                    autoComplete="new-password"
                                 />
                             </div>
 
@@ -354,15 +342,16 @@ export function ProfilePage() {
                                 </p>
                             )}
 
-                            <button
+                            <ActionButton
                                 type="submit"
                                 className="profile-button"
-                                disabled={changePasswordMutation.isPending}
+                                pending={changePasswordMutation.isPending}
+                                success={changePasswordMutation.isSuccess}
+                                failed={changePasswordMutation.isError}
+                                pendingLabel="Saving…"
                             >
-                                {changePasswordMutation.isPending
-                                    ? "Updating..."
-                                    : "Change Password"}
-                            </button>
+                                Change Password
+                            </ActionButton>
                         </form>
                     </section>
                 </>

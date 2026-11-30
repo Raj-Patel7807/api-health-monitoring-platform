@@ -21,8 +21,16 @@ export function saveTokens(accessToken: string, refreshToken: string | null) {
 }
 
 export function startSession(accessToken: string, refreshToken: string | null) {
+    // randomUUID is unavailable on HTTP LAN previews. This value identifies a
+    // local cache boundary and never serves as a credential.
+    const sessionId =
+        typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
+                  n.toString(16).padStart(8, "0"),
+              ).join("");
     saveTokens(accessToken, refreshToken);
-    localStorage.setItem(SESSION_KEY, crypto.randomUUID());
+    localStorage.setItem(SESSION_KEY, sessionId);
     window.dispatchEvent(new Event(SESSION_EVENT));
 }
 

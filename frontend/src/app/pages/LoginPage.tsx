@@ -1,3 +1,6 @@
+import { PasswordField } from "../components/PasswordField";
+import { ActionButton } from "../components/ActionButton";
+import { pasteTrimmed } from "../inputFormatting";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -17,12 +20,13 @@ export function LoginPage() {
 
     async function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (loading) return;
         setError(null);
         setInfoMessage(null);
         setIsUnverified(false);
         setLoading(true);
         try {
-            await login(email, password);
+            await login(email.trim(), password);
             navigate("/dashboard");
         } catch (err) {
             const msg =
@@ -63,10 +67,11 @@ export function LoginPage() {
             return;
         }
         setResending(true);
-        setError(null);
+        setInfoMessage(null);
         try {
-            const msg = await resendVerification(email);
+            const msg = await resendVerification(email.trim());
             setInfoMessage(msg);
+            setError(null);
         } catch (err) {
             setError(
                 err instanceof Error
@@ -82,20 +87,28 @@ export function LoginPage() {
         <main className="auth-page">
             <div className="auth-card">
                 <h1>Welcome back</h1>
-                <p className="auth-sub">Log in to monitor your APIs.</p>
+                <p className="auth-sub">
+                    Sign in to your PulseWatch workspace.
+                </p>
 
-                <div className="auth-oauth-section">
-                    <GoogleSignInButton
-                        onSuccess={(token) => void handleGoogleSuccess(token)}
-                        onError={(msg) => setError(msg)}
-                        textType="signin_with"
-                        disabled={loading}
-                    />
-                </div>
+                {import.meta.env.VITE_GOOGLE_CLIENT_ID && (
+                    <>
+                        <div className="auth-oauth-section">
+                            <GoogleSignInButton
+                                onSuccess={(token) =>
+                                    void handleGoogleSuccess(token)
+                                }
+                                onError={(msg) => setError(msg)}
+                                textType="signin_with"
+                                disabled={loading}
+                            />
+                        </div>
 
-                <div className="auth-divider" role="separator">
-                    <span>or continue with email</span>
-                </div>
+                        <div className="auth-divider" role="separator">
+                            <span>or continue with email</span>
+                        </div>
+                    </>
+                )}
 
                 <form
                     className="auth-form"
@@ -108,6 +121,10 @@ export function LoginPage() {
                         <input
                             id="login-email"
                             type="email"
+                            autoComplete="email"
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            onPaste={(event) => pasteTrimmed(event, setEmail)}
                             placeholder="you@example.com"
                             value={email}
                             onChange={(event) => setEmail(event.target.value)}
@@ -115,16 +132,12 @@ export function LoginPage() {
                         />
                     </div>
                     <div className="auth-field">
-                        <label htmlFor="login-password">Password</label>
-                        <input
+                        <PasswordField
                             id="login-password"
-                            type="password"
-                            placeholder="Your password"
                             value={password}
-                            onChange={(event) =>
-                                setPassword(event.target.value)
-                            }
-                            required
+                            onChange={setPassword}
+                            autoComplete="current-password"
+                            placeholder="Your password"
                         />
                     </div>
 
@@ -154,13 +167,15 @@ export function LoginPage() {
                         </p>
                     )}
 
-                    <button
+                    <ActionButton
                         type="submit"
                         className="auth-button"
-                        disabled={loading}
+                        pending={loading}
+                        failed={Boolean(error)}
+                        pendingLabel="Logging in…"
                     >
-                        {loading ? "Logging in..." : "Log in"}
-                    </button>
+                        Log in
+                    </ActionButton>
                 </form>
                 <p className="auth-footer">
                     New here? <Link to="/signup">Create an account</Link>

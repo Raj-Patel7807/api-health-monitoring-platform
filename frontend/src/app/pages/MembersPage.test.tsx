@@ -1,7 +1,8 @@
+import { WorkspaceLayout } from "../components/WorkspaceLayout";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 import { MembersPage } from "./MembersPage";
 import * as roleHook from "../hooks/useCurrentRole";
@@ -13,7 +14,11 @@ function renderMembersPage() {
     return render(
         <QueryClientProvider client={client}>
             <MemoryRouter initialEntries={["/members"]}>
-                <MembersPage />
+                <Routes>
+                    <Route element={<WorkspaceLayout />}>
+                        <Route path="*" element={<MembersPage />} />
+                    </Route>
+                </Routes>
             </MemoryRouter>
         </QueryClientProvider>,
     );

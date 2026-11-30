@@ -17,6 +17,7 @@ export type DashboardMonitorRow = {
     name: string;
     url: string;
     health: MonitorHealthStatus;
+    paused: boolean;
     lastCheckedAt: string | null; // ISO 8601 or null
     lastResponseTimeMs: number | null;
     openIncidentId: string | null;
