@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { getMonitorResults, ApiError } from "../../lib/monitorsApi";
@@ -7,7 +7,20 @@ import type {
     CheckResultStatus,
     TimeRange,
 } from "../../lib/monitors";
-import { MAX_CUSTOM_RANGE_DAYS } from "../../lib/monitors";
+import {
+    historyWindow,
+    ranges,
+    windowError,
+    windowParams,
+} from "../../lib/historyWindow";
+import { ContentBoundary } from "./ContentBoundary";
+import { LoadingRows } from "./PageFeedback";
+
+const HistoricalAnalytics = lazy(() =>
+    import("./HistoricalAnalytics").then((m) => ({
+        default: m.HistoricalAnalytics,
+    })),
+);
 
 /* ── Helpers ─────────────────────────────────────────────────────────────── */
 
@@ -36,41 +49,6 @@ function formatUtcTime(iso: string): string {
     }
 }
 
-/** Returns `{from, to}` ISO strings for the selected preset range. */
-function rangeToFromTo(range: TimeRange): { from: string; to: string } | null {
-    if (range === "custom") return null;
-    const now = new Date();
-    const to = now.toISOString();
-    const from = new Date(now);
-    if (range === "1h") from.setHours(now.getHours() - 1);
-    else if (range === "24h") from.setDate(now.getDate() - 1);
-    else if (range === "7d") from.setDate(now.getDate() - 7);
-    return { from: from.toISOString(), to };
-}
-
-/** Returns true if the span between two date strings exceeds MAX_CUSTOM_RANGE_DAYS. */
-function customRangeExceedsLimit(from: string, to: string): boolean {
-    try {
-        const diffMs = new Date(to).getTime() - new Date(from).getTime();
-        const diffDays = diffMs / (1000 * 60 * 60 * 24);
-        return diffDays > MAX_CUSTOM_RANGE_DAYS;
-    } catch {
-        return false;
-    }
-}
-
-/** Formats a local date-time string to an ISO 8601 string with UTC timezone for API. */
-function toIsoWithTimezone(val: string): string | undefined {
-    if (!val) return undefined;
-    try {
-        const d = new Date(val);
-        if (isNaN(d.getTime())) return val;
-        return d.toISOString();
-    } catch {
-        return val;
-    }
-}
-
 /* ── Sub-components ──────────────────────────────────────────────────────── */
 
 function StatusBadge({ status }: { status: CheckResultStatus }) {
@@ -92,7 +70,7 @@ function ExcerptRow({
     onToggle: () => void;
 }) {
     return (
-        <tr className="ch-excerpt-row">
+        <tr role="row" className="ch-excerpt-row">
             <td colSpan={5} className="ch-excerpt-cell">
                 <button
                     type="button"
@@ -120,9 +98,13 @@ function ResultRow({ result }: { result: CheckResult }) {
 
     return (
         <>
-            <tr className="ch-row">
+            <tr role="row" className="ch-row">
                 {/* Timestamp */}
-                <td className="ch-cell ch-cell--time">
+                <td
+                    role="cell"
+                    data-label="Time"
+                    className="ch-cell ch-cell--time"
+                >
                     <span
                         title={formatUtcTime(result.checked_at)}
                         className="ch-time"
@@ -132,24 +114,36 @@ function ResultRow({ result }: { result: CheckResult }) {
                 </td>
 
                 {/* Status badge */}
-                <td className="ch-cell">
+                <td role="cell" data-label="Status" className="ch-cell">
                     <StatusBadge status={result.status} />
                 </td>
 
                 {/* HTTP status code */}
-                <td className="ch-cell ch-cell--mono">
+                <td
+                    role="cell"
+                    data-label="HTTP"
+                    className="ch-cell ch-cell--mono"
+                >
                     {result.http_status_code ?? "—"}
                 </td>
 
                 {/* Response time */}
-                <td className="ch-cell ch-cell--mono">
+                <td
+                    role="cell"
+                    data-label="Response time"
+                    className="ch-cell ch-cell--mono"
+                >
                     {result.response_time_ms != null
                         ? `${result.response_time_ms} ms`
                         : "—"}
                 </td>
 
                 {/* Error message / expand toggle */}
-                <td className="ch-cell ch-cell--error">
+                <td
+                    role="cell"
+                    data-label="Error"
+                    className="ch-cell ch-cell--error"
+                >
                     {hasExcerpt ? (
                         <button
                             type="button"
@@ -195,47 +189,37 @@ export function CheckHistory({ monitorId }: { monitorId: string }) {
     );
     const [page, setPage] = useState(1);
 
-    /* ── Derived range params ── */
+    const [analysis, setAnalysis] = useState(false);
+    const [compare, setCompare] = useState(false);
     const isCustom = timeRange === "custom";
-    const customRangeError =
-        isCustom && customFrom && customTo
-            ? customRangeExceedsLimit(customFrom, customTo)
-                ? `Custom range cannot exceed ${MAX_CUSTOM_RANGE_DAYS} days.`
-                : null
-            : null;
-
-    const presetFromTo = isCustom ? null : rangeToFromTo(timeRange);
-
-    const fromParam = isCustom
-        ? toIsoWithTimezone(customFrom)
-        : presetFromTo?.from;
-    const toParam = isCustom ? toIsoWithTimezone(customTo) : presetFromTo?.to;
-
-    /* Block the query when a custom range error exists or range is incomplete */
+    const customRangeError = isCustom
+        ? windowError(customFrom, customTo)
+        : null;
     const queryEnabled =
-        !customRangeError && !(isCustom && (!customFrom || !customTo));
-
+        !customRangeError && (!isCustom || Boolean(customFrom && customTo));
     /* ── Query ── */
-    const { data, isLoading, isError, error, refetch } = useQuery({
-        queryKey: [
-            "monitor-results",
-            monitorId,
-            timeRange,
-            customFrom,
-            customTo,
-            statusFilter,
-            page,
-        ],
-        queryFn: () =>
-            getMonitorResults(monitorId, {
+    const { data, dataUpdatedAt, isLoading, isError, error, refetch } =
+        useQuery({
+            queryKey: [
+                "monitor-results",
+                monitorId,
+                timeRange,
+                customFrom,
+                customTo,
+                statusFilter,
                 page,
-                page_size: 20,
-                from: fromParam,
-                to: toParam,
-                status: statusFilter || undefined,
-            }),
-        enabled: Boolean(monitorId) && queryEnabled,
-    });
+            ],
+            queryFn: () =>
+                getMonitorResults(monitorId, {
+                    page,
+                    page_size: 20,
+                    ...windowParams(
+                        historyWindow(timeRange, customFrom, customTo),
+                    ),
+                    status: statusFilter || undefined,
+                }),
+            enabled: Boolean(monitorId) && queryEnabled,
+        });
 
     /* ── Filter change helpers (reset pagination to page 1) ── */
     function handleTimeRangeChange(value: TimeRange) {
@@ -283,14 +267,7 @@ export function CheckHistory({ monitorId }: { monitorId: string }) {
                         role="group"
                         aria-label="Time range"
                     >
-                        {(
-                            [
-                                { value: "1h", label: "Last hour" },
-                                { value: "24h", label: "24 hours" },
-                                { value: "7d", label: "7 days" },
-                                { value: "custom", label: "Custom" },
-                            ] as { value: TimeRange; label: string }[]
-                        ).map(({ value, label }) => (
+                        {ranges.map(({ value, label }) => (
                             <button
                                 key={value}
                                 type="button"
@@ -377,7 +354,14 @@ export function CheckHistory({ monitorId }: { monitorId: string }) {
             )}
 
             {/* API error (includes 422 for out-of-range) */}
-            {isError && !isLoading && (
+            {isError && data && (
+                <p role="alert" className="refresh-warning">
+                    Refresh failed. Showing results from{" "}
+                    {new Date(dataUpdatedAt).toLocaleTimeString()}.{" "}
+                    <button onClick={() => void refetch()}>Retry</button>
+                </p>
+            )}
+            {isError && !data && !isLoading && (
                 <div role="alert" className="monitors-state-box ch-error-state">
                     <p className="ch-state-msg">
                         {error instanceof ApiError
@@ -406,8 +390,51 @@ export function CheckHistory({ monitorId }: { monitorId: string }) {
                     </div>
                 )}
 
+            {queryEnabled && (
+                <div className="history-analysis-controls">
+                    <button
+                        type="button"
+                        className="monitors-button monitors-button--secondary"
+                        aria-expanded={analysis}
+                        onClick={() => setAnalysis(!analysis)}
+                    >
+                        {analysis ? "Hide latency analysis" : "Analyze latency"}
+                    </button>
+                    {analysis && (
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={compare}
+                                onChange={(e) => setCompare(e.target.checked)}
+                            />{" "}
+                            Compare previous period
+                        </label>
+                    )}
+                </div>
+            )}
+            {analysis && queryEnabled && (
+                <ContentBoundary key={monitorId} widget>
+                    <Suspense
+                        fallback={
+                            <LoadingRows
+                                label="Loading latency analysis…"
+                                rows={3}
+                            />
+                        }
+                    >
+                        <HistoricalAnalytics
+                            monitorId={monitorId}
+                            range={timeRange}
+                            from={isCustom ? customFrom : ""}
+                            to={isCustom ? customTo : ""}
+                            status={statusFilter}
+                            compare={compare}
+                        />
+                    </Suspense>
+                </ContentBoundary>
+            )}
             {/* Results table */}
-            {!isLoading && !isError && data && (
+            {!isLoading && data && (
                 <>
                     {data.items.length === 0 ? (
                         /* Empty state */
@@ -421,27 +448,52 @@ export function CheckHistory({ monitorId }: { monitorId: string }) {
                         </div>
                     ) : (
                         <div className="ch-table-wrapper">
-                            <table className="ch-table" data-testid="ch-table">
-                                <thead>
-                                    <tr className="ch-head-row">
-                                        <th className="ch-th" scope="col">
+                            <table
+                                role="table"
+                                data-stack
+                                className="ch-table"
+                                data-testid="ch-table"
+                            >
+                                <thead role="rowgroup">
+                                    <tr role="row" className="ch-head-row">
+                                        <th
+                                            role="columnheader"
+                                            className="ch-th"
+                                            scope="col"
+                                        >
                                             Time
                                         </th>
-                                        <th className="ch-th" scope="col">
+                                        <th
+                                            role="columnheader"
+                                            className="ch-th"
+                                            scope="col"
+                                        >
                                             Status
                                         </th>
-                                        <th className="ch-th" scope="col">
+                                        <th
+                                            role="columnheader"
+                                            className="ch-th"
+                                            scope="col"
+                                        >
                                             HTTP code
                                         </th>
-                                        <th className="ch-th" scope="col">
+                                        <th
+                                            role="columnheader"
+                                            className="ch-th"
+                                            scope="col"
+                                        >
                                             Response time
                                         </th>
-                                        <th className="ch-th" scope="col">
+                                        <th
+                                            role="columnheader"
+                                            className="ch-th"
+                                            scope="col"
+                                        >
                                             Error
                                         </th>
                                     </tr>
                                 </thead>
-                                <tbody>
+                                <tbody role="rowgroup">
                                     {data.items.map((result) => (
                                         <ResultRow
                                             key={result.id}

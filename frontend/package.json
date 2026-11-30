@@ -10,6 +10,7 @@
         "dev": "vite",
         "build": "tsc -b && vite build",
         "preview": "vite preview",
+        "perf:bundle": "node scripts/bundle-budget.mjs",
         "lint": "eslint .",
         "format": "prettier --write .",
         "format:check": "prettier --check .",

@@ -3,19 +3,20 @@ import { expect, test } from "@playwright/test";
 test("a returning browser renews its login and can explicitly log out", async ({
     playwright,
     baseURL,
-    channel,
+    browserName,
 }, testInfo) => {
+    // Allow for restarting a browser process with the same on-disk profile.
+    test.setTimeout(60_000);
     const profile = testInfo.outputPath("profile");
     let accessToken = "first-access";
     let logins = 0;
     let renewals = 0;
 
     async function openBrowser() {
-        const context = await playwright.chromium.launchPersistentContext(
+        const context = await playwright[browserName].launchPersistentContext(
             profile,
             {
                 baseURL,
-                channel,
                 headless: true,
                 serviceWorkers: "block",
             },
@@ -52,6 +53,10 @@ test("a returning browser renews its login and can explicitly log out", async ({
             }
             if (path.endsWith("/auth/me"))
                 return route.fulfill({ json: { team: { role: "admin" } } });
+            if (path.endsWith("/dashboard"))
+                return route.fulfill({
+                    json: { summary: { open_incidents: 0 }, monitors: [] },
+                });
             const items = path.endsWith("/monitors")
                 ? [
                       {
@@ -76,7 +81,11 @@ test("a returning browser renews its login and can explicitly log out", async ({
         await page.getByLabel("Email").fill("session@example.test");
         await page.getByLabel("Password").fill("synthetic-password");
         await page.getByRole("button", { name: "Log in" }).click();
-        await expect(page.getByText("Session test monitor")).toBeVisible();
+        await expect(
+            page.getByRole("link", {
+                name: "View monitor Session test monitor",
+            }),
+        ).toBeVisible();
     } finally {
         await context.close();
     }
@@ -88,13 +97,21 @@ test("a returning browser renews its login and can explicitly log out", async ({
         for (const path of ["/", "/login", "/signup"]) {
             await page.goto(path);
             await expect(page).toHaveURL(/\/dashboard$/);
-            await expect(page.getByText("Session test monitor")).toBeVisible();
+            await expect(
+                page.getByRole("link", {
+                    name: "View monitor Session test monitor",
+                }),
+            ).toBeVisible();
         }
         expect(logins).toBe(1);
         expect(renewals).toBe(1);
         const otherTab = await context.newPage();
         await otherTab.goto("/dashboard");
-        await expect(otherTab.getByText("Session test monitor")).toBeVisible();
+        await expect(
+            otherTab.getByRole("link", {
+                name: "View monitor Session test monitor",
+            }),
+        ).toBeVisible();
         await page.getByRole("button", { name: "Log out" }).click();
         await expect(page).toHaveURL(/\/login$/);
         await expect(otherTab).toHaveURL(/\/login$/);

@@ -17,6 +17,7 @@ import {
     ApiError,
 } from "../../lib/monitorsApi";
 import { MonitorForm } from "../components/MonitorForm";
+import { ErrorNotice, LoadingRows } from "../components/PageFeedback";
 import "./monitors.css";
 
 export function MonitorFormPage() {
@@ -60,8 +61,11 @@ export function MonitorFormPage() {
     async function handleCreate(values: MonitorFormValues) {
         try {
             await createMutation.mutateAsync(toPayload(values));
-            await queryClient.invalidateQueries({ queryKey: ["monitors"] });
-            navigate("/monitors");
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: ["monitors"] }),
+                queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+            ]);
+            navigate("/monitors", { state: { saveNotice: "Monitor added." } });
         } catch (err) {
             if (err instanceof ApiError && err.status === 401) {
                 navigate("/login", { replace: true });
@@ -85,11 +89,16 @@ export function MonitorFormPage() {
                 id: monitorId,
                 payload: changed,
             });
-            await queryClient.invalidateQueries({ queryKey: ["monitors"] });
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: ["monitors"] }),
+                queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+            ]);
             await queryClient.invalidateQueries({
                 queryKey: ["monitor", monitorId],
             });
-            navigate("/monitors");
+            navigate("/monitors", {
+                state: { saveNotice: "Monitor changes saved." },
+            });
         } catch (err) {
             if (err instanceof ApiError && err.status === 401) {
                 navigate("/login", { replace: true });
@@ -99,114 +108,52 @@ export function MonitorFormPage() {
         }
     }
 
-    if (isEditMode) {
-        if (isLoading) {
-            return (
-                <main className="monitors-page monitors-page--form">
-                    <Link to="/monitors" className="monitors-back-link">
-                        Back to monitors
-                    </Link>
-                    <div className="monitors-card monitors-card--form">
-                        <h1>Edit monitor</h1>
-                        <div
-                            role="status"
-                            className="monitors-state-box"
-                            aria-live="polite"
-                        >
-                            <span className="spinner" aria-hidden="true" />
-                            <p>Loading monitor...</p>
-                        </div>
-                    </div>
-                </main>
-            );
-        }
-
-        if (isError) {
-            const is404 = error instanceof ApiError && error.status === 404;
-            return (
-                <main className="monitors-page monitors-page--form">
-                    <Link to="/monitors" className="monitors-back-link">
-                        Back to monitors
-                    </Link>
-                    <div className="monitors-card monitors-card--form">
-                        <h1>Edit monitor</h1>
-                        <div
-                            role={is404 ? undefined : "alert"}
-                            className="monitors-state-box"
-                        >
-                            <h2>Monitor not found.</h2>
-                            {is404 ? (
-                                <p>
-                                    The monitor you are looking for does not
-                                    exist or was deleted.
-                                </p>
-                            ) : (
-                                <p>
-                                    {error instanceof Error
-                                        ? error.message
-                                        : "Something went wrong."}
-                                </p>
-                            )}
-                            {is404 ? (
-                                <Link
-                                    to="/monitors"
-                                    className="monitors-button monitors-button--secondary"
-                                >
-                                    Back to monitors
-                                </Link>
-                            ) : (
-                                <button
-                                    type="button"
-                                    className="monitors-button monitors-button--secondary"
-                                    onClick={() => void refetch()}
-                                >
-                                    Try again
-                                </button>
-                            )}
-                        </div>
-                    </div>
-                </main>
-            );
-        }
-
-        if (!monitor) {
-            return null;
-        }
-
-        return (
-            <main className="monitors-page monitors-page--form">
-                <Link to="/monitors" className="monitors-back-link">
-                    Back to monitors
-                </Link>
-                <div className="monitors-card monitors-card--form">
-                    <h1>Edit monitor</h1>
-                    <MonitorForm
-                        key={monitor.id}
-                        initialValues={toFormValues(monitor)}
-                        submitLabel="Save changes"
-                        submittingLabel="Saving..."
-                        onSubmit={handleEdit}
-                        cancelTo="/monitors"
-                    />
-                </div>
-            </main>
-        );
-    }
-
+    const missing = error instanceof ApiError && error.status === 404;
+    const editingUnavailable = isEditMode && (!monitor || missing);
     return (
         <main className="monitors-page monitors-page--form">
             <Link to="/monitors" className="monitors-back-link">
                 Back to monitors
             </Link>
             <div className="monitors-card monitors-card--form">
-                <h1>Add monitor</h1>
-                <MonitorForm
-                    initialValues={DEFAULT_FORM_VALUES}
-                    submitLabel="Create monitor"
-                    submittingLabel="Creating..."
-                    onSubmit={handleCreate}
-                    cancelTo="/monitors"
-                />
+                <h1>{isEditMode ? "Edit monitor" : "Add monitor"}</h1>
+                {editingUnavailable && isLoading && (
+                    <LoadingRows label="Loading monitor…" />
+                )}
+                {isEditMode && isError && (
+                    <ErrorNotice
+                        title={
+                            missing
+                                ? "Monitor not found."
+                                : "Could not load monitor"
+                        }
+                        description={
+                            missing
+                                ? "This monitor may have been deleted."
+                                : monitor
+                                  ? "Showing the last successful snapshot."
+                                  : error.message
+                        }
+                        error={error}
+                        onRetry={missing ? undefined : () => void refetch()}
+                    />
+                )}
+                {!editingUnavailable && (
+                    <MonitorForm
+                        key={monitor?.id ?? "new"}
+                        initialValues={
+                            monitor
+                                ? toFormValues(monitor)
+                                : DEFAULT_FORM_VALUES
+                        }
+                        submitLabel={
+                            isEditMode ? "Save changes" : "Create monitor"
+                        }
+                        submittingLabel={isEditMode ? "Saving…" : "Creating…"}
+                        onSubmit={isEditMode ? handleEdit : handleCreate}
+                        cancelTo="/monitors"
+                    />
+                )}
             </div>
         </main>
     );

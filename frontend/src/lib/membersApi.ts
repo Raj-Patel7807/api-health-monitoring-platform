@@ -1,3 +1,6 @@
+import { validationError } from "./validationError";
+import { apiBase } from "./apiBase";
+import { withRequestReference } from "./requestReference";
 /**
  * API functions for Team Members & RBAC (US-19 / Task F2).
  *
@@ -34,44 +37,13 @@ export class ApiError extends Error {
     }
 }
 
-function cleanMsg(raw: unknown): string {
-    if (typeof raw !== "string") return "";
-    return raw.replace(/^Value error,\s*/, "");
-}
-
 function parseErrorResponse(status: number, data: unknown): ApiError {
-    let message = "";
-    let code: string | null = null;
-    const fieldErrors: Partial<Record<string, string>> = {};
-
-    if (data && typeof data === "object") {
-        const record = data as Record<string, unknown>;
-
-        if (record.error && typeof record.error === "object") {
-            const errObj = record.error as Record<string, unknown>;
-            if (typeof errObj.code === "string") code = errObj.code;
-            if (typeof errObj.message === "string")
-                message = cleanMsg(errObj.message);
-        } else if (record.detail !== undefined) {
-            if (typeof record.detail === "string") {
-                message = cleanMsg(record.detail);
-            } else if (Array.isArray(record.detail)) {
-                for (const item of record.detail) {
-                    if (item && typeof item === "object") {
-                        const loc = (item as { loc?: unknown[] }).loc;
-                        const msg = cleanMsg((item as { msg?: unknown }).msg);
-                        if (Array.isArray(loc) && loc.length > 0) {
-                            const field = String(loc[loc.length - 1]);
-                            if (field && !fieldErrors[field]) {
-                                fieldErrors[field] = msg;
-                            }
-                        }
-                    }
-                }
-                if (!message) message = "Request data is invalid.";
-            }
-        }
-    }
+    const {
+        message: serverMessage,
+        code,
+        fields: fieldErrors,
+    } = validationError(data);
+    let message = serverMessage;
 
     if (!message) {
         if (status === 403) {
@@ -98,13 +70,13 @@ async function buildApiError(response: Response): Promise<ApiError> {
     } catch {
         data = null;
     }
-    return parseErrorResponse(response.status, data);
+    return withRequestReference(
+        parseErrorResponse(response.status, data),
+        response,
+    );
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const apiBase =
-        (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
-        "http://localhost:8000";
     const url = `${apiBase}/api/v1${path}`;
     let response: Response;
     try {

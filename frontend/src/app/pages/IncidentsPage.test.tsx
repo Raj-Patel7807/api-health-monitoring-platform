@@ -86,8 +86,9 @@ describe("IncidentsPage", () => {
         renderApp();
 
         // Loading state initially visible
-        expect(screen.getByRole("status")).toBeInTheDocument();
-        expect(screen.getByText("Loading incidents...")).toBeInTheDocument();
+        expect(
+            await screen.findByRole("status", { name: "Loading incidents…" }),
+        ).toBeInTheDocument();
 
         // Resolve fetch
         resolveFetch!(

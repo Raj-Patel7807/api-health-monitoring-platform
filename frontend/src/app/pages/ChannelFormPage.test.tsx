@@ -279,20 +279,137 @@ describe("ChannelFormPage — create mode", () => {
         expect(postCalls).toHaveLength(0);
     });
 
+    it("recovers an edit form after a failed load and leaves the saved secret unchanged", async () => {
+        let readCount = 0;
+        const channel = {
+            id: "chan-7",
+            type: "email",
+            name: "Billing alerts",
+            monitor_id: "mon-9",
+            secret_display_hint: "b…@example.com",
+            is_enabled: true,
+            created_at: "2026-01-01T00:00:00Z",
+        };
+        const request = vi.fn(async (input: string, init?: RequestInit) => {
+            const path = new URL(input, "http://localhost").pathname;
+            if (init?.method === "PATCH") {
+                expect(path).toBe("/api/v1/notification-channels/chan-7");
+                expect(JSON.parse(String(init.body))).toEqual({
+                    name: "Updated alerts",
+                });
+                channel.name = "Updated alerts";
+                return Response.json(channel);
+            }
+            if (path.endsWith("/notification-channels")) {
+                readCount++;
+                if (readCount === 1)
+                    return new Response(null, {
+                        status: 503,
+                        headers: { "X-Request-ID": "channels-503" },
+                    });
+                return Response.json({ items: [channel] });
+            }
+            return Response.json({
+                items: [{ id: "mon-9", name: "Billing endpoint" }],
+                total: 1,
+            });
+        });
+        renderApp("/channels/chan-7/edit", request);
+
+        expect(await screen.findByText("Could not load channel")).toBeVisible();
+        expect(screen.getByText("channels-503")).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        expect(await screen.findByDisplayValue("Billing alerts")).toBeVisible();
+        expect(screen.getByLabelText("Scope")).toBeDisabled();
+        expect(screen.getByLabelText("Scope")).toHaveValue("mon-9");
+        expect(
+            screen.getByPlaceholderText("Leave blank to keep the current one"),
+        ).toHaveValue("");
+        fireEvent.change(screen.getByLabelText("Name"), {
+            target: { value: " Updated alerts " },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+        expect(await screen.findByText("Channel changes saved.")).toBeVisible();
+        expect(await screen.findByText("Updated alerts")).toBeVisible();
+    });
+
+    it("loads monitor scopes beyond the first page and sends the selected ID", async () => {
+        const channelRequests: unknown[] = [];
+        const request = vi.fn(async (input: string, init?: RequestInit) => {
+            const url = new URL(input, "http://localhost");
+            if (url.pathname.endsWith("/monitors")) {
+                const items =
+                    url.searchParams.get("page") === "1"
+                        ? Array.from({ length: 100 }, (_, i) => ({
+                              id: "first-" + i,
+                              name: "Primary " + i,
+                          }))
+                        : [{ id: "overflow", name: "Secondary API" }];
+                return Response.json({ items, total: 101 });
+            }
+            if (init?.method === "POST") {
+                const data = JSON.parse(String(init.body));
+                channelRequests.push(data);
+                return Response.json(
+                    {
+                        id: "channel",
+                        name: data.name,
+                        type: data.type,
+                        monitor_id: data.monitor_id,
+                    },
+                    { status: 201 },
+                );
+            }
+            return Response.json({ items: [] });
+        });
+        renderApp("/channels/new", request);
+
+        expect(
+            await screen.findByRole("option", { name: "Secondary API" }),
+        ).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText("Type"), {
+            target: { value: "email" },
+        });
+        fireEvent.change(screen.getByLabelText("Name"), {
+            target: { value: "Billing alerts" },
+        });
+        fireEvent.change(screen.getByLabelText("Scope"), {
+            target: { value: "overflow" },
+        });
+        fireEvent.change(screen.getByLabelText(/recipient email/i), {
+            target: { value: "alerts@example.com" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Add channel" }));
+        expect(await screen.findByText("Channel added.")).toBeVisible();
+        expect(channelRequests).toEqual([
+            expect.objectContaining({
+                type: "email",
+                monitor_id: "overflow",
+                name: "Billing alerts",
+                secret_value: "alerts@example.com",
+            }),
+        ]);
+    });
+
     it("clears the secret field after submit attempt", async () => {
-        const mockFetch = vi.fn().mockResolvedValue(
-            new Response(
-                JSON.stringify({
-                    detail: [
-                        {
-                            loc: ["body", "secret_value"],
-                            msg: "Invalid secret value",
-                        },
-                    ],
-                }),
+        const mockFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+            if (init?.method !== "POST")
+                return Response.json({ items: [], total: 0 });
+            return Response.json(
+                {
+                    error: {
+                        code: "VALIDATION_ERROR",
+                        details: [
+                            {
+                                loc: ["body", "secret_value"],
+                                msg: "Invalid secret value",
+                            },
+                        ],
+                    },
+                },
                 { status: 422 },
-            ),
-        );
+            );
+        });
         renderApp("/channels/new", mockFetch);
 
         await screen.findByRole("heading", { name: "Add channel" });
@@ -307,6 +424,7 @@ describe("ChannelFormPage — create mode", () => {
 
         fireEvent.click(screen.getByRole("button", { name: /add channel/i }));
 
+        expect(await screen.findByText("Invalid secret value")).toBeVisible();
         // Secret input should be cleared after submit attempt
         await waitFor(() => {
             expect((secretInput as HTMLInputElement).value).toBe("");

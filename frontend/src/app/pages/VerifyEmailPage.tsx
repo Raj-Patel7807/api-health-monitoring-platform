@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { SuccessMark } from "../components/ActionButton";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { resendVerification, verifyEmail } from "../../lib/authApi";
@@ -16,12 +17,18 @@ export function VerifyEmailPage() {
     const [resendEmail, setResendEmail] = useState("");
     const [resendStatus, setResendStatus] = useState<string | null>(null);
     const [resending, setResending] = useState(false);
+    const [resendFailed, setResendFailed] = useState(false);
 
+    const pending = useRef<{ token: string; request: Promise<void> } | null>(
+        null,
+    );
     useEffect(() => {
         if (!token) return;
 
         let isMounted = true;
-        verifyEmail(token)
+        if (pending.current?.token !== token)
+            pending.current = { token, request: verifyEmail(token) };
+        pending.current.request
             .then(() => {
                 if (isMounted) {
                     setStatus("success");
@@ -45,13 +52,15 @@ export function VerifyEmailPage() {
 
     async function handleResend(event: FormEvent) {
         event.preventDefault();
-        if (!resendEmail) return;
+        if (!resendEmail.trim() || resending) return;
+        setResendFailed(false);
         setResending(true);
         setResendStatus(null);
         try {
-            const msg = await resendVerification(resendEmail);
+            const msg = await resendVerification(resendEmail.trim());
             setResendStatus(msg);
         } catch (err) {
+            setResendFailed(true);
             setResendStatus(
                 err instanceof Error
                     ? err.message
@@ -78,7 +87,7 @@ export function VerifyEmailPage() {
                 {status === "success" && (
                     <div className="auth-success-state">
                         <div className="auth-success-icon" aria-hidden="true">
-                            ✅
+                            <SuccessMark />
                         </div>
                         <h1>Email verified!</h1>
                         <p className="auth-sub">
@@ -98,7 +107,7 @@ export function VerifyEmailPage() {
                 {(status === "error" || status === "idle") && (
                     <div>
                         <div className="auth-error-icon" aria-hidden="true">
-                            ⚠️
+                            !
                         </div>
                         <h1>Email Verification</h1>
                         {status === "error" && (
@@ -119,6 +128,9 @@ export function VerifyEmailPage() {
                                 <input
                                     id="resend-email"
                                     type="email"
+                                    autoComplete="email"
+                                    autoCapitalize="none"
+                                    spellCheck={false}
                                     placeholder="you@example.com"
                                     value={resendEmail}
                                     onChange={(e) =>
@@ -128,7 +140,14 @@ export function VerifyEmailPage() {
                                 />
                             </div>
                             {resendStatus && (
-                                <p role="status" className="auth-info-message">
+                                <p
+                                    role={resendFailed ? "alert" : "status"}
+                                    className={
+                                        resendFailed
+                                            ? "auth-error"
+                                            : "auth-info-message"
+                                    }
+                                >
                                     {resendStatus}
                                 </p>
                             )}

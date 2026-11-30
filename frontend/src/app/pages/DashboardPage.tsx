@@ -1,3 +1,8 @@
+import { ContentBoundary } from "../components/ContentBoundary";
+import { LoadingRows, ErrorNotice } from "../components/PageFeedback";
+import { TickNumber } from "../components/TickNumber";
+import { SetupChecklist } from "../components/SetupChecklist";
+import { FleetSnapshot } from "../components/FleetSnapshot";
 /**
  * DashboardPage — S4-F1 (US-13)
  *
@@ -12,7 +17,7 @@
  *  - Background refresh every 30 seconds (refetchInterval)
  */
 
-import { useEffect } from "react";
+import { lazy, memo, Suspense, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
@@ -23,8 +28,18 @@ import type {
 } from "../../lib/dashboardApi";
 import type { MonitorHealthStatus } from "../../lib/dashboard";
 import { useCurrentRole } from "../hooks/useCurrentRole";
-import { AppNav } from "../components/AppNav";
 import "./dashboard.css";
+
+const FleetAnalysis = lazy(() =>
+    import("../components/FleetAnalysis").then((m) => ({
+        default: m.FleetAnalysis,
+    })),
+);
+const Constellation = lazy(() =>
+    import("../components/Constellation").then((m) => ({
+        default: m.Constellation,
+    })),
+);
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -54,37 +69,32 @@ function formatLocalTime(
 type SummaryCardProps = {
     label: string;
     value: number;
-    icon: string;
     variant?: "healthy" | "failing" | "incidents" | "default";
-    animationDelay?: number;
 };
 
-function SummaryCard({
+const SummaryCard = memo(function SummaryCard({
     label,
     value,
-    icon,
     variant = "default",
-    animationDelay = 0,
 }: SummaryCardProps) {
     return (
         <div
             className={`dashboard-summary-card${variant !== "default" ? ` dashboard-summary-card--${variant}` : ""}`}
-            style={{ animationDelay: `${animationDelay}ms` }}
             data-testid={`summary-card-${label.toLowerCase().replace(/\s+/g, "-")}`}
         >
-            <span className="dashboard-card-icon" aria-hidden="true">
-                {icon}
-            </span>
-            <p className="dashboard-card-label">{label}</p>
+            <p className="dashboard-card-label">
+                <span aria-hidden="true" />
+                {label}
+            </p>
             <p
                 className={`dashboard-card-value${variant !== "default" ? ` dashboard-card-value--${variant}` : ""}`}
                 aria-label={`${label}: ${value}`}
             >
-                {value}
+                <TickNumber value={value} />
             </p>
         </div>
     );
-}
+});
 
 type StatusBadgeProps = {
     health: MonitorHealthStatus;
@@ -97,8 +107,27 @@ const BADGE_LABELS: Record<MonitorHealthStatus, string> = {
 };
 
 function StatusBadge({ health }: StatusBadgeProps) {
+    const badge = useRef<HTMLSpanElement>(null);
+    const previous = useRef(health);
+    useEffect(() => {
+        if (
+            previous.current !== health &&
+            window.matchMedia?.("(prefers-reduced-motion: no-preference)")
+                .matches
+        ) {
+            badge.current?.animate?.(
+                [
+                    { outline: "2px solid currentColor" },
+                    { outline: "2px solid transparent" },
+                ],
+                { duration: 180 },
+            );
+        }
+        previous.current = health;
+    }, [health]);
     return (
         <span
+            ref={badge}
             className={`dashboard-badge dashboard-badge--${health}`}
             aria-label={`Status: ${BADGE_LABELS[health]}`}
         >
@@ -163,37 +192,27 @@ function SummaryCards({ summary }: SummaryCardsProps) {
             <SummaryCard
                 label="Total Monitors"
                 value={summary.total}
-                icon="📡"
                 variant="default"
-                animationDelay={0}
             />
             <SummaryCard
                 label="Healthy"
                 value={summary.healthy}
-                icon="✅"
                 variant="healthy"
-                animationDelay={60}
             />
             <SummaryCard
                 label="Failing"
                 value={summary.failing}
-                icon="🔴"
                 variant="failing"
-                animationDelay={120}
             />
             <SummaryCard
                 label="Unknown"
                 value={summary.unknown}
-                icon="⚪"
                 variant="default"
-                animationDelay={180}
             />
             <SummaryCard
                 label="Open Incidents"
                 value={summary.openIncidents}
-                icon="🚨"
                 variant="incidents"
-                animationDelay={240}
             />
         </section>
     );
@@ -208,9 +227,6 @@ function MonitorTable({ rows }: MonitorTableProps) {
     if (rows.length === 0) {
         return (
             <div className="dashboard-state-box" data-testid="empty-state">
-                <span className="dashboard-state-icon" aria-hidden="true">
-                    📡
-                </span>
                 <h2>No monitors yet</h2>
                 <p>Start tracking your endpoints to see their health here.</p>
                 {!isReadOnly && (
@@ -228,27 +244,42 @@ function MonitorTable({ rows }: MonitorTableProps) {
 
     return (
         <div className="dashboard-table-container">
-            <table className="dashboard-table">
+            <table role="table" data-stack className="dashboard-table">
                 <caption className="dashboard-sr-only">
                     Monitor health overview
                 </caption>
-                <thead>
-                    <tr>
-                        <th scope="col">Monitor</th>
-                        <th scope="col">Status</th>
-                        <th scope="col">Last Checked</th>
-                        <th scope="col">Response</th>
-                        <th scope="col">Incident</th>
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th role="columnheader" scope="col">
+                            Monitor
+                        </th>
+                        <th role="columnheader" scope="col">
+                            Status
+                        </th>
+                        <th role="columnheader" scope="col">
+                            Last Checked
+                        </th>
+                        <th role="columnheader" scope="col">
+                            Response
+                        </th>
+                        <th role="columnheader" scope="col">
+                            Incident
+                        </th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                     {rows.map((row) => (
-                        <tr key={row.id} data-testid={`monitor-row-${row.id}`}>
+                        <tr
+                            role="row"
+                            key={row.id}
+                            data-testid={`monitor-row-${row.id}`}
+                        >
                             {/* Name + URL */}
-                            <td>
+                            <td role="cell" data-label="Monitor">
                                 <div className="dashboard-cell-name">
                                     <Link
                                         to={`/monitors/${row.id}`}
+                                        state={{ source: "dashboard" }}
                                         className="dashboard-cell-name-link"
                                         aria-label={`View monitor ${row.name}`}
                                     >
@@ -261,17 +292,22 @@ function MonitorTable({ rows }: MonitorTableProps) {
                             </td>
 
                             {/* Health badge — color + text label (not color-only) */}
-                            <td>
+                            <td role="cell" data-label="Status">
                                 <StatusBadge health={row.health} />
+                                {row.paused && (
+                                    <small className="paused-note">
+                                        Paused
+                                    </small>
+                                )}
                             </td>
 
                             {/* Last checked — local time with UTC tooltip; "—" if null */}
-                            <td>
+                            <td role="cell" data-label="Last checked">
                                 <LastCheckedCell iso={row.lastCheckedAt} />
                             </td>
 
                             {/* Response time */}
-                            <td>
+                            <td role="cell" data-label="Response">
                                 {row.lastResponseTimeMs !== null ? (
                                     <span className="dashboard-cell-rt">
                                         {row.lastResponseTimeMs} ms
@@ -287,14 +323,15 @@ function MonitorTable({ rows }: MonitorTableProps) {
                             </td>
 
                             {/* Open incident link */}
-                            <td>
+                            <td role="cell" data-label="Incident">
                                 {row.openIncidentId ? (
                                     <Link
                                         to={`/incidents/${row.openIncidentId}`}
+                                        state={{ source: "dashboard" }}
                                         className="dashboard-incident-link"
                                         aria-label={`View open incident for ${row.name}`}
                                     >
-                                        🚨 Open incident
+                                        Open incident ↗
                                     </Link>
                                 ) : (
                                     <span className="dashboard-no-incident">
@@ -314,16 +351,18 @@ function MonitorTable({ rows }: MonitorTableProps) {
 
 export function DashboardPage() {
     const navigate = useNavigate();
+    const { isReadOnly } = useCurrentRole();
 
-    const { data, isLoading, isError, error, refetch } = useQuery({
-        queryKey: ["dashboard"],
-        queryFn: getDashboardData,
-        // Refresh every 30 seconds in the background without flicker
-        refetchInterval: 30_000,
-        refetchIntervalInBackground: false,
-        // Keep previous data visible during refresh to avoid flicker
-        placeholderData: keepPreviousData,
-    });
+    const { data, dataUpdatedAt, isLoading, isError, error, refetch } =
+        useQuery({
+            queryKey: ["dashboard"],
+            queryFn: getDashboardData,
+            // Refresh every 30 seconds in the background without flicker
+            refetchInterval: 30_000,
+            refetchIntervalInBackground: false,
+            // Keep previous data visible during refresh to avoid flicker
+            placeholderData: keepPreviousData,
+        });
 
     // Redirect to login on 401
     useEffect(() => {
@@ -334,23 +373,48 @@ export function DashboardPage() {
 
     return (
         <main className="dashboard-page">
-            <AppNav />
-
             {/* Page header */}
             <header className="dashboard-header">
                 <div className="dashboard-header-text">
                     <h1>Dashboard</h1>
                     <p className="dashboard-subtitle">
-                        Real-time health overview of all your monitored
-                        endpoints.
+                        Monitor endpoint health and investigate open incidents.
                     </p>
                 </div>
-                <div className="dashboard-refresh-info" aria-live="polite">
-                    <span
-                        className="dashboard-refresh-dot"
-                        aria-hidden="true"
-                    />
-                    Auto-refreshes every 30s
+                <div className="dashboard-header-actions">
+                    <div className="dashboard-refresh-info" aria-live="polite">
+                        <span
+                            className="dashboard-refresh-dot"
+                            data-stale={isError}
+                            aria-hidden="true"
+                        />
+                        {dataUpdatedAt
+                            ? "Updated " +
+                              new Date(dataUpdatedAt).toLocaleTimeString()
+                            : "Refreshes every 30s"}
+                    </div>
+                    {!isReadOnly && !!data?.rows.length && (
+                        <Link
+                            to="/monitors/new"
+                            className="dashboard-button dashboard-button--primary"
+                        >
+                            <svg
+                                width="15"
+                                height="15"
+                                viewBox="0 0 16 16"
+                                fill="none"
+                                aria-hidden="true"
+                            >
+                                <path
+                                    d="M3 8h10M8 3v10"
+                                    stroke="currentColor"
+                                    strokeWidth="1.5"
+                                    strokeLinecap="round"
+                                />
+                            </svg>
+                            Add monitor
+                        </Link>
+                    )}
                 </div>
             </header>
 
@@ -360,38 +424,59 @@ export function DashboardPage() {
             {/* Summary cards (shown once data is available; kept during background refresh) */}
             {data && <SummaryCards summary={data.summary} />}
 
-            {/* Error state */}
+            {isError && data && (
+                <p role="alert" className="refresh-warning">
+                    Refresh failed. Showing the last successful update.{" "}
+                    <button type="button" onClick={() => void refetch()}>
+                        Retry
+                    </button>
+                </p>
+            )}
             {isError && !data && (
-                <div
-                    role="alert"
-                    className="dashboard-monitors-card"
-                    data-testid="error-state"
-                >
-                    <div className="dashboard-state-box">
-                        <span
-                            className="dashboard-state-icon"
-                            aria-hidden="true"
-                        >
-                            ⚠️
-                        </span>
-                        <h2>Could not load dashboard</h2>
-                        <p>
-                            {error instanceof Error
-                                ? error.message
-                                : "Something went wrong."}
-                        </p>
+                <section data-testid="error-state">
+                    <ErrorNotice
+                        title="Could not load dashboard"
+                        description="Refresh to reconnect and load your monitor data."
+                        error={error}
+                    >
                         <button
                             type="button"
-                            className="dashboard-button dashboard-button--secondary"
+                            className="monitors-button monitors-button--secondary"
                             onClick={() => void refetch()}
                             data-testid="retry-btn"
                         >
                             Try again
                         </button>
-                    </div>
-                </div>
+                    </ErrorNotice>
+                </section>
             )}
-
+            {data && data.rows.length > 0 && (
+                <>
+                    <div className="dashboard-analysis-grid">
+                        <ContentBoundary widget>
+                            <Suspense
+                                fallback={
+                                    <LoadingRows label="Loading fleet analysis…" />
+                                }
+                            >
+                                <FleetAnalysis rows={data.rows} />
+                            </Suspense>
+                        </ContentBoundary>
+                        <ContentBoundary widget>
+                            <Suspense
+                                fallback={
+                                    <LoadingRows label="Loading API constellation…" />
+                                }
+                            >
+                                <Constellation rows={data.rows} />
+                            </Suspense>
+                        </ContentBoundary>
+                    </div>
+                    <ContentBoundary widget>
+                        <FleetSnapshot rows={data.rows} />
+                    </ContentBoundary>
+                </>
+            )}
             {/* Monitor table */}
             <section
                 className="dashboard-monitors-card"
@@ -416,17 +501,23 @@ export function DashboardPage() {
                         aria-live="polite"
                         data-testid="loading-state"
                     >
-                        <span className="spinner" aria-hidden="true" />
+                        <div className="pulse-skeleton" aria-hidden="true">
+                            <span />
+                            <span />
+                            <span />
+                        </div>
                         <p>Loading monitors…</p>
                     </div>
                 )}
 
                 {/* Table — also renders during background refresh keeping previous data */}
                 {data && <MonitorTable rows={data.rows} />}
-
-                {/* Error inside table area (only if no previous data) */}
-                {isError && !data && null /* already handled above */}
             </section>
+            {data && (
+                <ContentBoundary widget>
+                    <SetupChecklist monitorCount={data.summary.total} />
+                </ContentBoundary>
+            )}
         </main>
     );
 }

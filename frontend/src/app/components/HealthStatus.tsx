@@ -1,12 +1,9 @@
+import { apiBase } from "../../lib/apiBase";
 import { useQuery } from "@tanstack/react-query";
 import { getHealth } from "../../lib/api";
 
 /** Polls /health every 30 s and displays a live backend status indicator. */
 export function HealthStatus() {
-    const apiBase =
-        (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
-        "http://localhost:8000";
-
     const { data, isLoading, isError } = useQuery({
         queryKey: ["health"],
         queryFn: getHealth,

@@ -1,3 +1,5 @@
+import { apiBase } from "./apiBase";
+import { withRequestReference } from "./requestReference";
 /**
  * API functions and query hooks for Incidents & Alert Deliveries (US-09, US-10, US-11).
  *
@@ -74,13 +76,13 @@ async function buildApiError(response: Response): Promise<ApiError> {
     } catch {
         data = null;
     }
-    return parseErrorResponse(response.status, data);
+    return withRequestReference(
+        parseErrorResponse(response.status, data),
+        response,
+    );
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const apiBase =
-        (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
-        "http://localhost:8000";
     const url = `${apiBase}/api/v1${path}`;
     let response: Response;
     try {

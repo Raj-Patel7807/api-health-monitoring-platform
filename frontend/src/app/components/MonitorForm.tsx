@@ -1,3 +1,5 @@
+import { ActionButton } from "./ActionButton";
+import { pasteTrimmed } from "../inputFormatting";
 import { useState, type FormEvent, type ChangeEvent } from "react";
 import { Link } from "react-router-dom";
 
@@ -54,6 +56,9 @@ export function MonitorForm({
         Partial<Record<MonitorField, string>>
     >({});
     const [formError, setFormError] = useState<string | null>(null);
+    const [submission, setSubmission] = useState<"idle" | "error" | "success">(
+        "idle",
+    );
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     function handleChange(
@@ -72,11 +77,14 @@ export function MonitorForm({
 
     async function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (isSubmitting) return;
         setFormError(null);
+        setSubmission("idle");
 
         const errors = validateMonitorForm(values);
         if (Object.keys(errors).length > 0) {
             setFieldErrors(errors);
+            setSubmission("error");
             for (const field of FIELD_ORDER) {
                 if (errors[field]) {
                     const el = document.getElementById(FIELD_IDS[field]);
@@ -90,7 +98,9 @@ export function MonitorForm({
         setIsSubmitting(true);
         try {
             await onSubmit(values);
+            setSubmission("success");
         } catch (err) {
+            setSubmission("error");
             if (err instanceof ApiError) {
                 const mapped: Partial<Record<MonitorField, string>> = {};
                 const unmapped: string[] = [];
@@ -142,128 +152,135 @@ export function MonitorForm({
 
     return (
         <form noValidate className="monitors-form" onSubmit={handleSubmit}>
-            {/* 1. Name */}
-            <div className="monitors-field">
-                <label htmlFor={FIELD_IDS.name}>Name</label>
-                <input
-                    id={FIELD_IDS.name}
-                    type="text"
-                    placeholder="Payment API"
-                    value={values.name}
-                    maxLength={MONITOR_LIMITS.name.maxLength}
-                    aria-invalid={Boolean(fieldErrors.name)}
-                    aria-describedby={getDescribedBy("name", false)}
-                    onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                        handleChange("name", event.target.value)
-                    }
-                />
-                {fieldErrors.name && (
-                    <p
-                        id="name-error"
-                        role="alert"
-                        className="monitors-field-error"
-                    >
-                        {fieldErrors.name}
-                    </p>
-                )}
-            </div>
-
-            {/* 2. URL */}
-            <div className="monitors-field">
-                <label htmlFor={FIELD_IDS.url}>URL</label>
-                <input
-                    id={FIELD_IDS.url}
-                    type="url"
-                    placeholder="https://api.example.com/health"
-                    value={values.url}
-                    aria-invalid={Boolean(fieldErrors.url)}
-                    aria-describedby={getDescribedBy("url", false)}
-                    onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                        handleChange("url", event.target.value)
-                    }
-                />
-                {fieldErrors.url && (
-                    <p
-                        id="url-error"
-                        role="alert"
-                        className="monitors-field-error"
-                    >
-                        {fieldErrors.url}
-                    </p>
-                )}
-            </div>
-
-            {/* 3. HTTP method */}
-            <div className="monitors-field">
-                <label htmlFor={FIELD_IDS.method}>HTTP method</label>
-                <select
-                    id={FIELD_IDS.method}
-                    value={values.method}
-                    aria-invalid={Boolean(fieldErrors.method)}
-                    aria-describedby={getDescribedBy("method", false)}
-                    onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-                        handleChange("method", event.target.value as HttpMethod)
-                    }
-                >
-                    {HTTP_METHODS.map((method) => (
-                        <option key={method} value={method}>
-                            {method}
-                        </option>
-                    ))}
-                </select>
-                {fieldErrors.method && (
-                    <p
-                        id="method-error"
-                        role="alert"
-                        className="monitors-field-error"
-                    >
-                        {fieldErrors.method}
-                    </p>
-                )}
-            </div>
-
-            {/* 4. Expected status code */}
-            <div className="monitors-field">
-                <label htmlFor={FIELD_IDS.expected_status_code}>
-                    Expected status code
-                </label>
-                <input
-                    id={FIELD_IDS.expected_status_code}
-                    type="number"
-                    inputMode="numeric"
-                    step={1}
-                    min={MONITOR_LIMITS.expected_status_code.min}
-                    max={MONITOR_LIMITS.expected_status_code.max}
-                    value={values.expected_status_code}
-                    aria-invalid={Boolean(fieldErrors.expected_status_code)}
-                    aria-describedby={getDescribedBy(
-                        "expected_status_code",
-                        true,
-                    )}
-                    onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                        handleChange("expected_status_code", event.target.value)
-                    }
-                />
-                <p
-                    id="expected_status_code-help"
-                    className="monitors-help-text"
-                >
-                    100 to 599, usually 200.
-                </p>
-                {fieldErrors.expected_status_code && (
-                    <p
-                        id="expected_status_code-error"
-                        role="alert"
-                        className="monitors-field-error"
-                    >
-                        {fieldErrors.expected_status_code}
-                    </p>
-                )}
-            </div>
-
-            {/* 5. Check settings */}
             <fieldset className="monitors-fieldset">
-                <legend className="monitors-legend">Check settings</legend>
+                <legend className="monitors-legend">Endpoint</legend>
+                <div className="monitors-field">
+                    <label htmlFor={FIELD_IDS.name}>Name</label>
+                    <input
+                        id={FIELD_IDS.name}
+                        type="text"
+                        placeholder="Payment API"
+                        value={values.name}
+                        maxLength={MONITOR_LIMITS.name.maxLength}
+                        aria-invalid={Boolean(fieldErrors.name)}
+                        aria-describedby={getDescribedBy("name", false)}
+                        onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                            handleChange("name", event.target.value)
+                        }
+                    />
+                    {fieldErrors.name && (
+                        <p
+                            id="name-error"
+                            role="alert"
+                            className="monitors-field-error"
+                        >
+                            {fieldErrors.name}
+                        </p>
+                    )}
+                </div>
+
+                {/* 2. URL */}
+                <div className="monitors-field">
+                    <label htmlFor={FIELD_IDS.url}>URL</label>
+                    <input
+                        id={FIELD_IDS.url}
+                        onPaste={(e) =>
+                            pasteTrimmed(e, (v) => handleChange("url", v))
+                        }
+                        type="url"
+                        placeholder="https://api.example.com/health"
+                        value={values.url}
+                        aria-invalid={Boolean(fieldErrors.url)}
+                        aria-describedby={getDescribedBy("url", false)}
+                        onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                            handleChange("url", event.target.value)
+                        }
+                    />
+                    {fieldErrors.url && (
+                        <p
+                            id="url-error"
+                            role="alert"
+                            className="monitors-field-error"
+                        >
+                            {fieldErrors.url}
+                        </p>
+                    )}
+                </div>
+
+                {/* 3. HTTP method */}
+                <div className="monitors-field">
+                    <label htmlFor={FIELD_IDS.method}>HTTP method</label>
+                    <select
+                        id={FIELD_IDS.method}
+                        value={values.method}
+                        aria-invalid={Boolean(fieldErrors.method)}
+                        aria-describedby={getDescribedBy("method", false)}
+                        onChange={(event: ChangeEvent<HTMLSelectElement>) =>
+                            handleChange(
+                                "method",
+                                event.target.value as HttpMethod,
+                            )
+                        }
+                    >
+                        {HTTP_METHODS.map((method) => (
+                            <option key={method} value={method}>
+                                {method}
+                            </option>
+                        ))}
+                    </select>
+                    {fieldErrors.method && (
+                        <p
+                            id="method-error"
+                            role="alert"
+                            className="monitors-field-error"
+                        >
+                            {fieldErrors.method}
+                        </p>
+                    )}
+                </div>
+
+                {/* 4. Expected status code */}
+                <div className="monitors-field">
+                    <label htmlFor={FIELD_IDS.expected_status_code}>
+                        Expected status code
+                    </label>
+                    <input
+                        id={FIELD_IDS.expected_status_code}
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={3}
+                        value={values.expected_status_code}
+                        aria-invalid={Boolean(fieldErrors.expected_status_code)}
+                        aria-describedby={getDescribedBy(
+                            "expected_status_code",
+                            true,
+                        )}
+                        onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                            handleChange(
+                                "expected_status_code",
+                                event.target.value,
+                            )
+                        }
+                    />
+                    <p
+                        id="expected_status_code-help"
+                        className="monitors-help-text"
+                    >
+                        100 to 599, usually 200.
+                    </p>
+                    {fieldErrors.expected_status_code && (
+                        <p
+                            id="expected_status_code-error"
+                            role="alert"
+                            className="monitors-field-error"
+                        >
+                            {fieldErrors.expected_status_code}
+                        </p>
+                    )}
+                </div>
+            </fieldset>
+            <fieldset className="monitors-fieldset">
+                <legend className="monitors-legend">Schedule</legend>
 
                 <div className="monitors-grid-2">
                     {/* Check interval */}
@@ -351,7 +368,11 @@ export function MonitorForm({
                         )}
                     </div>
                 </div>
-
+            </fieldset>
+            <fieldset className="monitors-fieldset">
+                <legend className="monitors-legend">
+                    Failure and recovery
+                </legend>
                 <div className="monitors-grid-2">
                     {/* Failure threshold */}
                     <div className="monitors-field">
@@ -467,13 +488,16 @@ export function MonitorForm({
 
             {/* Buttons */}
             <div className="monitors-form-actions">
-                <button
+                <ActionButton
                     type="submit"
                     className="monitors-button monitors-button--primary"
-                    disabled={isSubmitting}
+                    pending={isSubmitting}
+                    pendingLabel={submittingLabel}
+                    failed={submission === "error"}
+                    success={submission === "success"}
                 >
-                    {isSubmitting ? submittingLabel : submitLabel}
-                </button>
+                    {submitLabel}
+                </ActionButton>
                 <Link
                     to={cancelTo}
                     className="monitors-button monitors-button--secondary"

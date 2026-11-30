@@ -1,3 +1,5 @@
+import { apiBase } from "./apiBase";
+import { withRequestReference } from "./requestReference";
 import { authenticatedFetch } from "./authenticatedFetch";
 import type {
     CheckResultListResponse,
@@ -127,13 +129,13 @@ async function buildApiError(response: Response): Promise<ApiError> {
     } catch {
         data = null;
     }
-    return parseErrorResponse(response.status, data);
+    return withRequestReference(
+        parseErrorResponse(response.status, data),
+        response,
+    );
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const apiBase =
-        (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
-        "http://localhost:8000";
     const url = `${apiBase}/api/v1${path}`;
     let response: Response;
     try {
@@ -213,6 +215,7 @@ export async function deleteMonitor(id: string): Promise<void> {
 export async function getMonitorResults(
     monitorId: string,
     params: CheckResultsParams = {},
+    signal?: AbortSignal,
 ): Promise<CheckResultListResponse> {
     const qs = new URLSearchParams();
     qs.set("page", String(params.page ?? 1));
@@ -233,7 +236,7 @@ export async function getMonitorResults(
 
     return request<CheckResultListResponse>(
         `/monitors/${encodeURIComponent(monitorId)}/results?${qs.toString()}`,
-        { method: "GET" },
+        { method: "GET", signal },
     );
 }
 

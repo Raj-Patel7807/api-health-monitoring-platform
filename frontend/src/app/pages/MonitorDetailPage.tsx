@@ -1,5 +1,8 @@
+import { ErrorNotice, LoadingRows } from "../components/PageFeedback";
+import { EvidenceBackLink } from "../components/EvidenceBackLink";
+import { RecentChecks } from "../components/RecentChecks";
 import { useState, useEffect } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { getMonitor, deleteMonitor, ApiError } from "../../lib/monitorsApi";
@@ -79,6 +82,10 @@ function DetailRow({
 
 /* ── Page ────────────────────────────────────────────────────────────────── */
 export function MonitorDetailPage() {
+    const listSearch = useLocation().state?.listSearch;
+    const listUrl =
+        "/monitors" +
+        (typeof listSearch === "string" && listSearch ? "?" + listSearch : "");
     const { monitorId } = useParams<{ monitorId: string }>();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
@@ -110,7 +117,10 @@ export function MonitorDetailPage() {
     const deleteMutation = useMutation({
         mutationFn: () => deleteMonitor(monitorId!),
         onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: ["monitors"] });
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: ["monitors"] }),
+                queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+            ]);
             queryClient.removeQueries({ queryKey: ["monitor", monitorId] });
             navigate("/monitors", { replace: true });
         },
@@ -129,62 +139,46 @@ export function MonitorDetailPage() {
     if (isLoading) {
         return (
             <main className="monitors-page monitors-page--detail">
-                <Link to="/monitors" className="monitors-back-link">
-                    ← Back to monitors
-                </Link>
+                <EvidenceBackLink collection="monitors" />
                 <div className="monitors-card detail-card">
-                    <div
-                        role="status"
-                        className="monitors-state-box"
-                        aria-live="polite"
-                    >
-                        <span className="spinner" aria-hidden="true" />
-                        <p>Loading monitor…</p>
-                    </div>
+                    <LoadingRows label="Loading monitor…" />
                 </div>
             </main>
         );
     }
 
     /* ── Error state ── */
-    if (isError) {
+    if (isError && !monitor) {
         const is404 = error instanceof ApiError && error.status === 404;
         return (
             <main className="monitors-page monitors-page--detail">
-                <Link to="/monitors" className="monitors-back-link">
-                    ← Back to monitors
-                </Link>
+                <EvidenceBackLink collection="monitors" />
                 <div className="monitors-card detail-card">
-                    <div role="alert" className="monitors-state-box">
-                        <h2>
-                            {is404
+                    <ErrorNotice
+                        title={
+                            is404
                                 ? "Monitor not found"
-                                : "Could not load monitor"}
-                        </h2>
-                        <p>
-                            {is404
+                                : "Could not load monitor"
+                        }
+                        description={
+                            is404
                                 ? "This monitor may have been deleted."
                                 : error instanceof Error
                                   ? error.message
-                                  : "Something went wrong."}
-                        </p>
-                        {is404 ? (
+                                  : undefined
+                        }
+                        error={error}
+                        onRetry={is404 ? undefined : () => void refetch()}
+                    >
+                        {is404 && (
                             <Link
-                                to="/monitors"
+                                to={listUrl}
                                 className="monitors-button monitors-button--secondary"
                             >
                                 Back to monitors
                             </Link>
-                        ) : (
-                            <button
-                                type="button"
-                                className="monitors-button monitors-button--secondary"
-                                onClick={() => void refetch()}
-                            >
-                                Try again
-                            </button>
                         )}
-                    </div>
+                    </ErrorNotice>
                 </div>
             </main>
         );
@@ -205,9 +199,7 @@ export function MonitorDetailPage() {
             <main className="monitors-page monitors-page--detail">
                 {/* ── Header ── */}
                 <div className="detail-page-header">
-                    <Link to="/monitors" className="monitors-back-link">
-                        ← Back to monitors
-                    </Link>
+                    <EvidenceBackLink collection="monitors" />
                     <div className="detail-header-row">
                         <div>
                             <h1 className="detail-title">{monitor.name}</h1>
@@ -258,6 +250,13 @@ export function MonitorDetailPage() {
                     </span>
                 </div>
 
+                {isError && (
+                    <p role="alert">
+                        Could not refresh this monitor.{" "}
+                        <button onClick={() => void refetch()}>Retry</button>
+                    </p>
+                )}
+                <RecentChecks key={monitor.id} monitorId={monitor.id} />
                 {/* ── Detail cards grid ── */}
                 <div className="detail-grid">
                     {/* Runtime card */}
@@ -412,7 +411,7 @@ export function MonitorDetailPage() {
                 </div>
 
                 {/* ── Check history ── */}
-                <CheckHistory monitorId={monitor.id} />
+                <CheckHistory key={monitor.id} monitorId={monitor.id} />
             </main>
 
             {/* ── Delete confirmation ── */}
@@ -423,7 +422,7 @@ export function MonitorDetailPage() {
                 confirmLabel="Delete monitor"
                 confirmingLabel="Deleting…"
                 isConfirming={deleteMutation.isPending}
-                onConfirm={() => void deleteMutation.mutateAsync()}
+                onConfirm={() => deleteMutation.mutate()}
                 onCancel={() => setDeleteOpen(false)}
             />
 

@@ -1,3 +1,4 @@
+import { SuccessMark } from "./ActionButton";
 import { useEffect, useRef, type ReactNode } from "react";
 import "./Toast.css";
 
@@ -7,35 +8,13 @@ export type ToastMessage = {
     id: string;
     message: string;
     variant: ToastVariant;
+    action?: { label: string; run: () => void };
 };
 
 const AUTO_DISMISS_MS = 4000;
 
 const ICONS: Record<ToastVariant, ReactNode> = {
-    success: (
-        <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            aria-hidden="true"
-        >
-            <circle
-                cx="8"
-                cy="8"
-                r="7"
-                stroke="currentColor"
-                strokeWidth="1.5"
-            />
-            <path
-                d="M5 8l2 2 4-4"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-            />
-        </svg>
-    ),
+    success: <SuccessMark />,
     error: (
         <svg
             width="16"
@@ -90,16 +69,14 @@ type ToastItemProps = {
 };
 
 function ToastItem({ toast, onDismiss }: ToastItemProps) {
-    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+    const touch = useRef<{ x: number; y: number } | null>(null);
     useEffect(() => {
-        timerRef.current = setTimeout(() => {
-            onDismiss(toast.id);
-        }, AUTO_DISMISS_MS);
-        return () => {
-            if (timerRef.current !== null) clearTimeout(timerRef.current);
-        };
-    }, [toast.id, onDismiss]);
+        const timer = setTimeout(
+            () => onDismiss(toast.id),
+            toast.action ? 9000 : AUTO_DISMISS_MS,
+        );
+        return () => clearTimeout(timer);
+    }, [toast, onDismiss]);
 
     return (
         <div
@@ -107,9 +84,39 @@ function ToastItem({ toast, onDismiss }: ToastItemProps) {
             aria-live="polite"
             className={`toast toast--${toast.variant}`}
             data-testid="toast"
+            onTouchStart={(e) => {
+                const { clientX: x, clientY: y } = e.touches[0];
+                touch.current = { x, y };
+            }}
+            onTouchEnd={(e) => {
+                const start = touch.current;
+                touch.current = null;
+                if (!start) return;
+                const { clientX: x, clientY: y } = e.changedTouches[0];
+                if (
+                    Math.abs(x - start.x) > 55 &&
+                    Math.abs(x - start.x) > Math.abs(y - start.y) * 1.5
+                )
+                    onDismiss(toast.id);
+            }}
+            onTouchCancel={() => {
+                touch.current = null;
+            }}
         >
             <span className="toast-icon">{ICONS[toast.variant]}</span>
             <span className="toast-message">{toast.message}</span>
+            {toast.action && (
+                <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => {
+                        toast.action?.run();
+                        onDismiss(toast.id);
+                    }}
+                >
+                    {toast.action.label}
+                </button>
+            )}
             <button
                 type="button"
                 className="toast-close"

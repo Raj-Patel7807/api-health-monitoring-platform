@@ -1,3 +1,4 @@
+import { apiBase } from "./apiBase";
 import {
     clearTokens,
     getAccessToken,
@@ -6,7 +7,6 @@ import {
     saveTokens,
 } from "./auth";
 
-const apiBase = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 const pendingRefreshes = new Map<string, Promise<Response | null>>();
 
 async function renewSession(refreshToken: string, sessionId: string) {

@@ -1,7 +1,7 @@
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+import { apiBase } from "./apiBase";
 
 export async function getHealth(): Promise<{ status: string }> {
-    const response = await fetch(`${apiBaseUrl}/health`);
+    const response = await fetch(`${apiBase}/health`);
     if (!response.ok) {
         throw new Error("The API is unavailable.");
     }

@@ -1,7 +1,8 @@
+import { WorkspaceLayout } from "../components/WorkspaceLayout";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 import { ProfilePage } from "./ProfilePage";
 import * as authApi from "../../lib/authApi";
@@ -17,7 +18,11 @@ function renderProfilePage() {
     return render(
         <QueryClientProvider client={client}>
             <MemoryRouter initialEntries={["/profile"]}>
-                <ProfilePage />
+                <Routes>
+                    <Route element={<WorkspaceLayout />}>
+                        <Route path="*" element={<ProfilePage />} />
+                    </Route>
+                </Routes>
             </MemoryRouter>
         </QueryClientProvider>,
     );

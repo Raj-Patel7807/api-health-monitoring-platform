@@ -1,3 +1,5 @@
+import { ActionButton } from "../components/ActionButton";
+import { ErrorNotice, LoadingRows } from "../components/PageFeedback";
 import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,7 +12,6 @@ import {
     ApiError,
 } from "../../lib/membersApi";
 import type { TeamMember } from "../../lib/members";
-import { AppNav } from "../components/AppNav";
 import { ToastContainer } from "../components/Toast";
 import { useToast } from "../components/useToast";
 import "./members.css";
@@ -112,7 +113,6 @@ export function MembersPage() {
     if (!isRoleLoading && isReadOnly) {
         return (
             <main className="members-page">
-                <AppNav />
                 <div role="alert" className="members-card members-state-box">
                     <h2>Access Denied</h2>
                     <p>
@@ -138,8 +138,6 @@ export function MembersPage() {
     return (
         <>
             <main className="members-page">
-                <AppNav />
-
                 <header className="members-header">
                     <div className="members-header-text">
                         <h1>Team Members</h1>
@@ -220,16 +218,17 @@ export function MembersPage() {
                                 </select>
                             </div>
 
-                            <button
+                            <ActionButton
                                 type="submit"
                                 className="members-button members-button--primary"
-                                disabled={addMemberMutation.isPending}
                                 data-testid="add-member-btn"
+                                pending={addMemberMutation.isPending}
+                                pendingLabel="Adding…"
+                                success={addMemberMutation.isSuccess}
+                                failed={addMemberMutation.isError}
                             >
-                                {addMemberMutation.isPending
-                                    ? "Adding..."
-                                    : "Add member"}
-                            </button>
+                                Add member
+                            </ActionButton>
                         </form>
                     </section>
                 )}
@@ -243,39 +242,23 @@ export function MembersPage() {
                         Team Members List
                     </h2>
 
-                    {isLoading && (
-                        <div
-                            role="status"
-                            className="members-state-box"
-                            aria-live="polite"
-                        >
-                            <span className="spinner" aria-hidden="true" />
-                            <p>Loading team members...</p>
-                        </div>
-                    )}
+                    {isLoading && <LoadingRows label="Loading team members…" />}
 
                     {isError && (
-                        <div role="alert" className="members-state-box">
-                            <h2>
-                                {is403
+                        <ErrorNotice
+                            title={
+                                is403
                                     ? "Access Restricted"
-                                    : "Could not load team members"}
-                            </h2>
-                            <p>
-                                {error instanceof Error
+                                    : "Could not load team members"
+                            }
+                            description={
+                                error instanceof Error
                                     ? error.message
-                                    : "You do not have permission to view team members."}
-                            </p>
-                            {!is403 && (
-                                <button
-                                    type="button"
-                                    className="members-button members-button--secondary"
-                                    onClick={() => void refetch()}
-                                >
-                                    Try again
-                                </button>
-                            )}
-                        </div>
+                                    : undefined
+                            }
+                            error={error}
+                            onRetry={is403 ? undefined : () => void refetch()}
+                        />
                     )}
 
                     {!isLoading && !isError && items.length === 0 && (
@@ -286,26 +269,40 @@ export function MembersPage() {
 
                     {!isLoading && !isError && items.length > 0 && (
                         <div className="members-table-wrapper">
-                            <table className="members-table">
-                                <thead>
-                                    <tr>
-                                        <th scope="col">Name</th>
-                                        <th scope="col">Email</th>
-                                        <th scope="col">Role</th>
+                            <table
+                                role="table"
+                                data-stack
+                                className="members-table"
+                            >
+                                <thead role="rowgroup">
+                                    <tr role="row">
+                                        <th role="columnheader" scope="col">
+                                            Name
+                                        </th>
+                                        <th role="columnheader" scope="col">
+                                            Email
+                                        </th>
+                                        <th role="columnheader" scope="col">
+                                            Role
+                                        </th>
                                     </tr>
                                 </thead>
-                                <tbody>
+                                <tbody role="rowgroup">
                                     {items.map((member) => (
-                                        <tr key={member.user_id}>
-                                            <td>
+                                        <tr role="row" key={member.user_id}>
+                                            <td role="cell" data-label="Name">
                                                 <strong>
                                                     {member.full_name || "—"}
                                                 </strong>
                                             </td>
-                                            <td className="members-email-cell">
+                                            <td
+                                                role="cell"
+                                                data-label="Email"
+                                                className="members-email-cell"
+                                            >
                                                 {member.email}
                                             </td>
-                                            <td>
+                                            <td role="cell" data-label="Role">
                                                 {isAdmin ? (
                                                     <select
                                                         className="members-role-select"

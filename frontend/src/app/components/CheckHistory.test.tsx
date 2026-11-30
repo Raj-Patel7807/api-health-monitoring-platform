@@ -293,7 +293,9 @@ describe("CheckHistory — filters and pagination", () => {
         renderDetail();
 
         // Navigate to page 2
-        const nextBtn = await screen.findByRole("button", { name: /next/i });
+        const nextBtn = await screen.findByRole("button", {
+            name: "Next page",
+        });
         fireEvent.click(nextBtn);
 
         await waitFor(() => {
@@ -306,7 +308,7 @@ describe("CheckHistory — filters and pagination", () => {
         });
 
         // Change status filter → should reset to page=1
-        const select = screen.getByRole("combobox");
+        const select = screen.getByRole("combobox", { name: /status/i });
         fireEvent.change(select, { target: { value: "failing" } });
 
         await waitFor(() => {
@@ -334,7 +336,9 @@ describe("CheckHistory — filters and pagination", () => {
         renderDetail();
 
         // Navigate to page 2
-        const nextBtn = await screen.findByRole("button", { name: /next/i });
+        const nextBtn = await screen.findByRole("button", {
+            name: "Next page",
+        });
         fireEvent.click(nextBtn);
 
         // Change to Last hour
@@ -413,8 +417,8 @@ describe("CheckHistory — filters and pagination", () => {
 
         expect(screen.getByText(/page 1 of 2/i)).toBeInTheDocument();
 
-        const prevBtn = screen.getByRole("button", { name: /prev/i });
-        const nextBtn = screen.getByRole("button", { name: /next/i });
+        const prevBtn = screen.getByRole("button", { name: "Previous page" });
+        const nextBtn = screen.getByRole("button", { name: "Next page" });
 
         // Prev is disabled on page 1
         expect(prevBtn).toBeDisabled();

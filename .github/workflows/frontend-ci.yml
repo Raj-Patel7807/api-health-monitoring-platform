@@ -36,7 +36,7 @@ jobs:
             - name: Type check
               run: npm run typecheck
             - name: Component tests
-              run: npm run test
+              run: npm run test:coverage
             - name: Build with the Vercel same-origin API setting
               env:
                   VITE_API_BASE_URL: ""
@@ -46,3 +46,10 @@ jobs:
                       echo 'The deployment bundle references the local API.'
                       exit 1
                   fi
+
+            - name: Check frontend bundle budget
+              run: npm run perf:bundle
+            - name: Check mobile Lighthouse performance
+              run: |
+                  npx --yes @lhci/cli@0.15.1 collect
+                  npx --yes @lhci/cli@0.15.1 assert

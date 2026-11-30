@@ -38,3 +38,6 @@ Thumbs.db
 
 # Python package build metadata
 *.egg-info/
+
+# Local frontend performance reports
+frontend/.lighthouseci/

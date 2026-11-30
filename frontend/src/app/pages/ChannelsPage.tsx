@@ -1,3 +1,5 @@
+import { useSaveNotice } from "../components/useSaveNotice";
+import { ErrorNotice, LoadingRows } from "../components/PageFeedback";
 /**
  * ChannelsPage — list of notification channels (US-03).
  *
@@ -20,7 +22,6 @@ import {
 import type { Channel } from "../../lib/channels";
 import { CHANNEL_TYPE_LABELS } from "../../lib/channels";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { AppNav } from "../components/AppNav";
 import { ToastContainer } from "../components/Toast";
 import { useToast } from "../components/useToast";
 import { useCurrentRole } from "../hooks/useCurrentRole";
@@ -28,10 +29,10 @@ import "./monitors.css";
 import "./channels.css";
 
 const TYPE_ICONS: Record<string, string> = {
-    slack: "🔔",
-    discord: "💬",
-    email: "✉️",
-    webhook: "🔗",
+    slack: "●",
+    discord: "●",
+    email: "●",
+    webhook: "●",
 };
 
 function formatDateTime(isoString: string): string {
@@ -49,6 +50,7 @@ export function ChannelsPage() {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { toasts, addToast, dismissToast } = useToast();
+    useSaveNotice(addToast);
     const { isReadOnly } = useCurrentRole();
     const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
@@ -107,7 +109,6 @@ export function ChannelsPage() {
     return (
         <>
             <main className="monitors-page">
-                <AppNav />
                 <header className="monitors-header">
                     <div className="monitors-header-text">
                         <h1>Notification Channels</h1>
@@ -128,33 +129,27 @@ export function ChannelsPage() {
                 </header>
 
                 <section className="monitors-card">
-                    {isLoading && (
-                        <div
-                            role="status"
-                            className="monitors-state-box"
-                            aria-live="polite"
-                        >
-                            <span className="spinner" aria-hidden="true" />
-                            <p>Loading channels...</p>
-                        </div>
-                    )}
+                    {isLoading && <LoadingRows label="Loading channels…" />}
 
-                    {isError && (
-                        <div role="alert" className="monitors-state-box">
-                            <h2>Could not load channels</h2>
-                            <p>
-                                {error instanceof Error
+                    {isError && data && (
+                        <ErrorNotice
+                            title="Couldn’t refresh channels."
+                            description="Showing the last successful snapshot."
+                            error={error}
+                            onRetry={() => void refetch()}
+                        />
+                    )}
+                    {isError && !data && (
+                        <ErrorNotice
+                            title={"Could not load channels"}
+                            description={
+                                error instanceof Error
                                     ? error.message
-                                    : "Something went wrong."}
-                            </p>
-                            <button
-                                type="button"
-                                className="monitors-button monitors-button--secondary"
-                                onClick={() => void refetch()}
-                            >
-                                Try again
-                            </button>
-                        </div>
+                                    : undefined
+                            }
+                            error={error}
+                            onRetry={() => void refetch()}
+                        />
                     )}
 
                     {!isLoading && !isError && items.length === 0 && (
@@ -175,29 +170,47 @@ export function ChannelsPage() {
                         </div>
                     )}
 
-                    {!isLoading && !isError && items.length > 0 && (
+                    {!isLoading && items.length > 0 && (
                         <div className="monitors-table-container">
-                            <table className="monitors-table">
+                            <table
+                                role="table"
+                                data-stack
+                                className="monitors-table"
+                            >
                                 <caption className="monitors-sr-only">
                                     Notification channels
                                 </caption>
-                                <thead>
-                                    <tr>
-                                        <th scope="col">Type</th>
-                                        <th scope="col">Name</th>
-                                        <th scope="col">Scope</th>
-                                        <th scope="col">Secret</th>
-                                        <th scope="col">Enabled</th>
-                                        <th scope="col">Created</th>
+                                <thead role="rowgroup">
+                                    <tr role="row">
+                                        <th role="columnheader" scope="col">
+                                            Type
+                                        </th>
+                                        <th role="columnheader" scope="col">
+                                            Name
+                                        </th>
+                                        <th role="columnheader" scope="col">
+                                            Scope
+                                        </th>
+                                        <th role="columnheader" scope="col">
+                                            Secret
+                                        </th>
+                                        <th role="columnheader" scope="col">
+                                            Enabled
+                                        </th>
+                                        <th role="columnheader" scope="col">
+                                            Created
+                                        </th>
                                         {!isReadOnly && (
-                                            <th scope="col">Actions</th>
+                                            <th role="columnheader" scope="col">
+                                                Actions
+                                            </th>
                                         )}
                                     </tr>
                                 </thead>
-                                <tbody>
+                                <tbody role="rowgroup">
                                     {items.map((channel) => (
-                                        <tr key={channel.id}>
-                                            <td>
+                                        <tr role="row" key={channel.id}>
+                                            <td role="cell" data-label="Type">
                                                 <span className="channel-type-badge">
                                                     <span aria-hidden="true">
                                                         {TYPE_ICONS[
@@ -209,7 +222,11 @@ export function ChannelsPage() {
                                                     ] ?? channel.type}
                                                 </span>
                                             </td>
-                                            <td className="channel-name-cell">
+                                            <td
+                                                role="cell"
+                                                data-label="Name"
+                                                className="channel-name-cell"
+                                            >
                                                 {!isReadOnly ? (
                                                     <Link
                                                         to={`/channels/${channel.id}/edit`}
@@ -221,7 +238,7 @@ export function ChannelsPage() {
                                                     channel.name
                                                 )}
                                             </td>
-                                            <td>
+                                            <td role="cell" data-label="Scope">
                                                 {channel.monitor_id ? (
                                                     <span className="monitors-chip monitors-chip--method">
                                                         Monitor
@@ -232,7 +249,11 @@ export function ChannelsPage() {
                                                     </span>
                                                 )}
                                             </td>
-                                            <td className="channel-hint-cell">
+                                            <td
+                                                role="cell"
+                                                data-label="Secret"
+                                                className="channel-hint-cell"
+                                            >
                                                 {channel.secret_display_hint ? (
                                                     <code className="channel-hint">
                                                         {
@@ -245,7 +266,10 @@ export function ChannelsPage() {
                                                     </span>
                                                 )}
                                             </td>
-                                            <td>
+                                            <td
+                                                role="cell"
+                                                data-label="Enabled"
+                                            >
                                                 <button
                                                     type="button"
                                                     role="switch"
@@ -264,13 +288,11 @@ export function ChannelsPage() {
                                                     }
                                                     data-testid={`toggle-${channel.id}`}
                                                     onClick={() =>
-                                                        void toggleMutation.mutateAsync(
-                                                            {
-                                                                id: channel.id,
-                                                                is_enabled:
-                                                                    !channel.is_enabled,
-                                                            },
-                                                        )
+                                                        toggleMutation.mutate({
+                                                            id: channel.id,
+                                                            is_enabled:
+                                                                !channel.is_enabled,
+                                                        })
                                                     }
                                                 >
                                                     <span
@@ -279,13 +301,19 @@ export function ChannelsPage() {
                                                     />
                                                 </button>
                                             </td>
-                                            <td>
+                                            <td
+                                                role="cell"
+                                                data-label="Created"
+                                            >
                                                 {formatDateTime(
                                                     channel.created_at,
                                                 )}
                                             </td>
                                             {!isReadOnly && (
-                                                <td>
+                                                <td
+                                                    role="cell"
+                                                    data-label="Actions"
+                                                >
                                                     <div className="monitors-actions-cell">
                                                         <Link
                                                             to={`/channels/${channel.id}/edit`}
@@ -332,7 +360,7 @@ export function ChannelsPage() {
                 isConfirming={deleteMutation.isPending}
                 onConfirm={() => {
                     if (pendingDeleteId) {
-                        void deleteMutation.mutateAsync(pendingDeleteId);
+                        deleteMutation.mutate(pendingDeleteId);
                     }
                 }}
                 onCancel={() => setPendingDeleteId(null)}

@@ -1,5 +1,8 @@
+import { ErrorNotice, LoadingRows } from "../components/PageFeedback";
+import { EvidenceBackLink } from "../components/EvidenceBackLink";
+import { getMonitor } from "../../lib/monitorsApi";
 import { useEffect } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -26,6 +29,10 @@ import "./MonitorDetailPage.css";
 import "./incidents.css";
 
 export function IncidentDetailPage() {
+    const listSearch = useLocation().state?.listSearch;
+    const listUrl =
+        "/incidents" +
+        (typeof listSearch === "string" && listSearch ? "?" + listSearch : "");
     const { incidentId } = useParams<{ incidentId: string }>();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
@@ -46,6 +53,11 @@ export function IncidentDetailPage() {
             // Incident will also check pending deliveries via shouldPoll below
             return data?.status === "open" ? 20_000 : false;
         },
+    });
+    const { data: affectedMonitor } = useQuery({
+        queryKey: ["monitor", incident?.monitor_id],
+        queryFn: () => getMonitor(incident!.monitor_id),
+        enabled: Boolean(incident?.monitor_id && !incident.monitor_name),
     });
 
     // Determine if incident is open or if any delivery is pending
@@ -109,9 +121,7 @@ export function IncidentDetailPage() {
     if (isNotFound) {
         return (
             <main className="monitors-page">
-                <Link to="/incidents" className="monitors-back-link">
-                    ← Back to incidents
-                </Link>
+                <EvidenceBackLink collection="incidents" />
                 <div className="monitors-card">
                     <div className="monitors-state-box" role="alert">
                         <h2>Incident not found</h2>
@@ -120,7 +130,7 @@ export function IncidentDetailPage() {
                             another team.
                         </p>
                         <Link
-                            to="/incidents"
+                            to={listUrl}
                             className="monitors-button monitors-button--secondary"
                         >
                             Return to incidents list
@@ -134,61 +144,56 @@ export function IncidentDetailPage() {
     if (incidentLoading) {
         return (
             <main className="monitors-page">
-                <Link to="/incidents" className="monitors-back-link">
-                    ← Back to incidents
-                </Link>
+                <EvidenceBackLink collection="incidents" />
                 <div className="monitors-card">
-                    <div
-                        role="status"
-                        className="monitors-state-box"
-                        aria-live="polite"
-                    >
-                        <span className="spinner" aria-hidden="true" />
-                        <p>Loading incident details...</p>
-                    </div>
+                    <LoadingRows label="Loading incident details..." />
                 </div>
             </main>
         );
     }
 
-    if (isIncidentError || !incident) {
+    if (!incident) {
         return (
             <main className="monitors-page">
-                <Link to="/incidents" className="monitors-back-link">
-                    ← Back to incidents
-                </Link>
+                <EvidenceBackLink collection="incidents" />
                 <div className="monitors-card">
-                    <div role="alert" className="monitors-state-box">
-                        <h2>Could not load incident</h2>
-                        <p>
-                            {incidentError instanceof Error
+                    <ErrorNotice
+                        title="Could not load incident"
+                        description={
+                            incidentError instanceof Error
                                 ? incidentError.message
-                                : "Something went wrong."}
-                        </p>
-                        <button
-                            type="button"
-                            className="monitors-button monitors-button--secondary"
-                            onClick={() => void refetchIncident()}
-                        >
-                            Try again
-                        </button>
-                    </div>
+                                : undefined
+                        }
+                        error={incidentError}
+                        onRetry={() => void refetchIncident()}
+                    />
                 </div>
             </main>
         );
     }
 
+    const monitorName =
+        incident.monitor_name ||
+        affectedMonitor?.name ||
+        incident.monitor_url ||
+        incident.monitor_id;
     const isOpen = incident.status === "open";
 
     return (
         <main className="monitors-page">
-            <Link to="/incidents" className="monitors-back-link">
-                ← Back to incidents
-            </Link>
+            <EvidenceBackLink collection="incidents" />
 
+            {isIncidentError && (
+                <p role="alert" className="refresh-warning">
+                    Could not refresh this incident.{" "}
+                    <button onClick={() => void refetchIncident()}>
+                        Retry
+                    </button>
+                </p>
+            )}
             <header className="monitors-header">
                 <div className="monitors-header-text">
-                    <h1>Incident for {incident.monitor_name}</h1>
+                    <h1>Incident for {monitorName}</h1>
                     <p className="monitors-subtitle">
                         Incident ID:{" "}
                         <code className="detail-value--mono">
@@ -230,9 +235,10 @@ export function IncidentDetailPage() {
                         <dd className="detail-value">
                             <Link
                                 to={`/monitors/${incident.monitor_id}`}
+                                state={{ incidentId: incident.id }}
                                 className="monitors-edit-link"
                             >
-                                {incident.monitor_name}
+                                {monitorName}
                             </Link>
                         </dd>
                     </div>
@@ -293,6 +299,49 @@ export function IncidentDetailPage() {
                     </div>
                 </dl>
 
+                <section
+                    className="incident-chronology"
+                    aria-label="Incident chronology"
+                >
+                    <h2>Incident chronology</h2>
+                    <ol>
+                        {[
+                            {
+                                id: "opened",
+                                at: incident.opened_at,
+                                label: "Incident opened",
+                            },
+                            ...deliveries.map((d) => ({
+                                id: d.id,
+                                at: d.sent_at ?? d.created_at,
+                                label:
+                                    d.channel_name +
+                                    " · " +
+                                    d.event_type +
+                                    " notification · " +
+                                    d.status,
+                            })),
+                            ...(incident.resolved_at
+                                ? [
+                                      {
+                                          id: "resolved",
+                                          at: incident.resolved_at,
+                                          label: "Incident resolved",
+                                      },
+                                  ]
+                                : []),
+                        ]
+                            .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+                            .map((event) => (
+                                <li key={event.id}>
+                                    <time dateTime={event.at}>
+                                        {formatDateTime(event.at)}
+                                    </time>
+                                    <span>{event.label}</span>
+                                </li>
+                            ))}
+                    </ol>
+                </section>
                 {/* ── AI Incident Assistance Panel ────────────────────────── */}
                 <section
                     className="deliveries-section"
@@ -313,7 +362,7 @@ export function IncidentDetailPage() {
                                 id="ai-analysis-heading"
                                 className="deliveries-section-title"
                             >
-                                🤖 AI Incident Diagnosis
+                                AI Incident Diagnosis
                             </h2>
                             <p
                                 style={{

@@ -1,33 +1,5 @@
 /* ─── Design Tokens ────────────────────────────────────────────────────────── */
 :root {
-    /* Palette — Clean Light Theme */
-    --clr-bg: #f8fafc;
-    --clr-bg-surface: #ffffff;
-    --clr-bg-elevated: #f1f5f9;
-    --clr-bg-card: #ffffff;
-    --clr-bg-muted: #f1f5f9;
-    --clr-bg-subtle: #f8fafc;
-    --clr-bg-input: #ffffff;
-    --clr-border: #e2e8f0;
-    --clr-border-glow: #cbd5e1;
-
-    --clr-accent: #2563eb;
-    --clr-accent-hover: #1d4ed8;
-    --clr-accent-soft: rgba(37, 99, 235, 0.08);
-    --clr-accent-glow: rgba(37, 99, 235, 0.12);
-
-    --clr-green: #15803d;
-    --clr-green-soft: rgba(22, 163, 74, 0.1);
-    --clr-red: #dc2626;
-    --clr-red-soft: rgba(220, 38, 38, 0.08);
-    --clr-error: #dc2626;
-    --clr-yellow: #b45309;
-    --clr-yellow-soft: rgba(217, 119, 6, 0.1);
-
-    --clr-text-primary: #0f172a;
-    --clr-text-secondary: #475569;
-    --clr-text-muted: #64748b;
-
     /* Typography */
     --font-sans: "Inter", system-ui, sans-serif;
     --font-mono: "JetBrains Mono", "Fira Code", monospace;

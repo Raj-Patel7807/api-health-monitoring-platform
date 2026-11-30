@@ -1,7 +1,8 @@
+import { WorkspaceLayout } from "../components/WorkspaceLayout";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 import { MonitorsPage } from "./MonitorsPage";
 import * as roleHook from "../hooks/useCurrentRole";
@@ -13,7 +14,11 @@ function renderMonitorsPage() {
     return render(
         <QueryClientProvider client={client}>
             <MemoryRouter initialEntries={["/monitors"]}>
-                <MonitorsPage />
+                <Routes>
+                    <Route element={<WorkspaceLayout />}>
+                        <Route path="*" element={<MonitorsPage />} />
+                    </Route>
+                </Routes>
             </MemoryRouter>
         </QueryClientProvider>,
     );

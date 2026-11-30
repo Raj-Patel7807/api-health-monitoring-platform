@@ -105,7 +105,7 @@ export type CheckResultListResponse = {
 };
 
 /** The four preset ranges available in the time-range selector. */
-export type TimeRange = "1h" | "24h" | "7d" | "custom";
+export type TimeRange = "15m" | "1h" | "24h" | "7d" | "30d" | "custom";
 
 /** Query parameters accepted by getMonitorResults(). */
 export type CheckResultsParams = {

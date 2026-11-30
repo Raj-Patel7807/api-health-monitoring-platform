@@ -1,4 +1,5 @@
-import React, { useState, useRef } from "react";
+import { ActionButton } from "./ActionButton";
+import React, { useState, useRef, useEffect } from "react";
 import type { ExtractedEndpoint, MonitorPayload } from "../../lib/monitors";
 import {
     extractMonitorsFromMarkdown,
@@ -38,6 +39,15 @@ export function ImportMarkdownModal({
 
     const fileInputRef = useRef<HTMLInputElement>(null);
 
+    const dialog = useRef<HTMLDialogElement>(null);
+    const swipe = useRef<number | null>(null);
+    useEffect(() => {
+        const node = dialog.current;
+        if (isOpen && node && !node.open) node.showModal();
+        return () => {
+            if (node?.open) node.close();
+        };
+    }, [isOpen]);
     if (!isOpen) return null;
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -171,24 +181,60 @@ export function ImportMarkdownModal({
         setErrorMessage(null);
         setExtractedEndpoints([]);
         setSelectedIndices(new Set());
+        dialog.current?.close();
         onClose();
     };
 
     return (
-        <div className="import-md-modal-backdrop" onClick={handleClose}>
+        <dialog
+            ref={dialog}
+            className="import-md-modal"
+            aria-labelledby="import-md-title"
+            onClick={(e) => {
+                if (
+                    e.target === e.currentTarget &&
+                    !isExtracting &&
+                    !isImporting
+                )
+                    handleClose();
+            }}
+            onCancel={(e) => {
+                e.preventDefault();
+                if (!isExtracting && !isImporting) handleClose();
+            }}
+        >
             <div
                 className="import-md-modal-panel"
                 onClick={(e) => e.stopPropagation()}
             >
-                <header className="import-md-modal-header">
-                    <h2>
-                        <span>🤖</span> Import API Endpoints from Markdown
+                <header
+                    className="import-md-modal-header"
+                    onTouchStart={(e) => {
+                        swipe.current = e.touches[0]?.clientY ?? null;
+                    }}
+                    onTouchEnd={(e) => {
+                        if (
+                            swipe.current !== null &&
+                            e.changedTouches[0].clientY - swipe.current > 64 &&
+                            !isExtracting &&
+                            !isImporting
+                        )
+                            handleClose();
+                        swipe.current = null;
+                    }}
+                    onTouchCancel={() => {
+                        swipe.current = null;
+                    }}
+                >
+                    <h2 id="import-md-title">
+                        Import API Endpoints from Markdown
                     </h2>
                     <button
                         type="button"
                         className="import-md-close-btn"
                         onClick={handleClose}
                         aria-label="Close dialog"
+                        disabled={isExtracting || isImporting}
                     >
                         ×
                     </button>
@@ -196,20 +242,14 @@ export function ImportMarkdownModal({
 
                 <div className="import-md-modal-body">
                     {errorMessage && (
-                        <div
-                            className="import-md-warning"
-                            style={{ borderColor: "#fc8181", color: "#fed7d7" }}
-                        >
+                        <div className="import-md-warning" role="alert">
                             {errorMessage}
                         </div>
                     )}
 
                     {step === 1 && (
                         <>
-                            <div
-                                className="import-md-dropzone"
-                                onClick={() => fileInputRef.current?.click()}
-                            >
+                            <div className="import-md-dropzone">
                                 <input
                                     type="file"
                                     ref={fileInputRef}
@@ -217,18 +257,21 @@ export function ImportMarkdownModal({
                                     accept=".md,.markdown,.txt"
                                     onChange={handleFileChange}
                                 />
-                                <div className="import-md-dropzone-icon">
-                                    📄
-                                </div>
-                                <p>
-                                    {fileName ? (
-                                        <strong>
-                                            Selected file: {fileName}
-                                        </strong>
-                                    ) : (
-                                        "Click to select or upload an API Markdown (.md) file"
-                                    )}
-                                </p>
+                                <button
+                                    type="button"
+                                    className="monitors-button monitors-button--secondary"
+                                    onClick={() =>
+                                        fileInputRef.current?.click()
+                                    }
+                                >
+                                    Choose Markdown file
+                                </button>
+                                {fileName && (
+                                    <p>
+                                        Selected file:{" "}
+                                        <strong>{fileName}</strong>
+                                    </p>
+                                )}
                             </div>
 
                             <div className="import-md-field">
@@ -411,18 +454,16 @@ export function ImportMarkdownModal({
                             >
                                 Cancel
                             </button>
-                            <button
-                                type="button"
+                            <ActionButton
                                 className="monitors-button monitors-button--primary"
                                 onClick={handleExtract}
-                                disabled={
-                                    isExtracting || !markdownContent.trim()
-                                }
+                                pending={isExtracting}
+                                failed={!!errorMessage}
+                                pendingLabel="Reading Markdown…"
+                                disabled={!markdownContent.trim()}
                             >
-                                {isExtracting
-                                    ? "Extracting with AI..."
-                                    : "Extract Endpoints with AI"}
-                            </button>
+                                Extract endpoints
+                            </ActionButton>
                         </>
                     ) : (
                         <>
@@ -434,22 +475,18 @@ export function ImportMarkdownModal({
                             >
                                 Back to Markdown
                             </button>
-                            <button
-                                type="button"
+                            <ActionButton
                                 className="monitors-button monitors-button--primary"
                                 onClick={handleImportSelected}
-                                disabled={
-                                    isImporting || selectedIndices.size === 0
-                                }
-                            >
-                                {isImporting
-                                    ? "Adding Monitors..."
-                                    : `Confirm & Add (${selectedIndices.size}) Monitors`}
-                            </button>
+                                pending={isImporting}
+                                failed={!!errorMessage}
+                                pendingLabel="Adding monitors…"
+                                disabled={selectedIndices.size === 0}
+                            >{`Confirm & Add (${selectedIndices.size}) Monitors`}</ActionButton>
                         </>
                     )}
                 </footer>
             </div>
-        </div>
+        </dialog>
     );
 }

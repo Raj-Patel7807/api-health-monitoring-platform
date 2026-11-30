@@ -22,7 +22,6 @@ export type ConfirmDialogProps = {
  * Accessible confirmation dialog built on the native <dialog> element.
  * - Closes on Escape and on backdrop click.
  * - Focuses the Cancel button on open (safe default).
- * - Renders nothing while closed so it has no DOM cost.
  */
 export function ConfirmDialog({
     open,
@@ -55,15 +54,15 @@ export function ConfirmDialog({
         if (!el) return;
         const handle = (e: Event) => {
             e.preventDefault();
-            onCancel();
+            if (!isConfirming) onCancel();
         };
         el.addEventListener("cancel", handle);
         return () => el.removeEventListener("cancel", handle);
-    }, [onCancel]);
+    }, [isConfirming, onCancel]);
 
     function handleBackdropClick(e: React.MouseEvent<HTMLDialogElement>) {
         // The dialog element itself is the backdrop in native dialogs
-        if (e.target === dialogRef.current) onCancel();
+        if (!isConfirming && e.target === dialogRef.current) onCancel();
     }
 
     return (
