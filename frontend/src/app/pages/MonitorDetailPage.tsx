@@ -256,7 +256,10 @@ export function MonitorDetailPage() {
                         <button onClick={() => void refetch()}>Retry</button>
                     </p>
                 )}
-                <RecentChecks key={monitor.id} monitorId={monitor.id} />
+                <RecentChecks
+                    key={`recent-checks-${monitor.id}`}
+                    monitorId={monitor.id}
+                />
                 {/* ── Detail cards grid ── */}
                 <div className="detail-grid">
                     {/* Runtime card */}
@@ -411,7 +414,10 @@ export function MonitorDetailPage() {
                 </div>
 
                 {/* ── Check history ── */}
-                <CheckHistory key={monitor.id} monitorId={monitor.id} />
+                <CheckHistory
+                    key={`check-history-${monitor.id}`}
+                    monitorId={monitor.id}
+                />
             </main>
 
             {/* ── Delete confirmation ── */}
