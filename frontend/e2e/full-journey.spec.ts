@@ -82,7 +82,8 @@ async function setupFullJourneyMocks(page: Page) {
         }
         if (path === "/auth/me" && method === "PATCH") {
             const body = request.postDataJSON() as Record<string, string>;
-            if (body.full_name) userProfile = { ...userProfile, full_name: body.full_name };
+            if (body.full_name)
+                userProfile = { ...userProfile, full_name: body.full_name };
             if (body.email) userProfile = { ...userProfile, email: body.email };
             return route.fulfill({ json: userProfile });
         }
@@ -161,7 +162,9 @@ async function setupFullJourneyMocks(page: Page) {
                 c.id === id
                     ? {
                           ...c,
-                          ...(body.name !== undefined ? { name: body.name } : {}),
+                          ...(body.name !== undefined
+                              ? { name: body.name }
+                              : {}),
                           ...(body.is_enabled !== undefined
                               ? { is_enabled: body.is_enabled }
                               : {}),
@@ -208,7 +211,10 @@ async function setupFullJourneyMocks(page: Page) {
                 },
             });
         }
-        if (path === "/incidents/inc-open-1/alert-deliveries" && method === "GET") {
+        if (
+            path === "/incidents/inc-open-1/alert-deliveries" &&
+            method === "GET"
+        ) {
             return route.fulfill({
                 json: {
                     items: [
@@ -295,7 +301,9 @@ test("full GUI journey: channels CRUD, incidents & AI diagnosis, profile & passw
     ).toBeVisible();
 
     // Edit channel
-    await page.getByRole("link", { name: "On-call Slack", exact: true }).click();
+    await page
+        .getByRole("link", { name: "On-call Slack", exact: true })
+        .click();
     await expect(page).toHaveURL(/\/channels\/chan-1\/edit$/);
     await page.getByLabel("Name").fill("Primary Slack Alerts");
     await page.getByRole("button", { name: "Save changes" }).click();
@@ -365,7 +373,9 @@ test("full GUI journey: channels CRUD, incidents & AI diagnosis, profile & passw
 
     // Password mismatch validation
     await page.getByLabel("Current Password").fill("old-password-123");
-    await page.getByLabel("New Password", { exact: true }).fill("new-password-123");
+    await page
+        .getByLabel("New Password", { exact: true })
+        .fill("new-password-123");
     await page.getByLabel("Confirm New Password").fill("different-pass");
     await page.getByRole("button", { name: "Change Password" }).click();
     await expect(page.getByRole("alert")).toBeVisible();
@@ -373,7 +383,9 @@ test("full GUI journey: channels CRUD, incidents & AI diagnosis, profile & passw
     // Matching password submission
     await page.getByLabel("Confirm New Password").fill("new-password-123");
     await page.getByRole("button", { name: "Change Password" }).click();
-    await expect(page.getByText("Password changed successfully.")).toBeVisible();
+    await expect(
+        page.getByText("Password changed successfully."),
+    ).toBeVisible();
 
     // 5. Unknown route (404) while logged in
     await page.goto("/this-page-does-not-exist");

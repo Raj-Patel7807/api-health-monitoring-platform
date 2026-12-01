@@ -155,7 +155,9 @@ test("shows error notice on 500 failure and recovers when clicking Try again", a
 
     const alert = page.getByRole("alert");
     await expect(alert).toBeVisible({ timeout: 15_000 });
-    await expect(alert.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(
+        alert.getByRole("button", { name: "Try again" }),
+    ).toBeVisible();
 
     shouldFail = false;
     await alert.getByRole("button", { name: "Try again" }).click();
