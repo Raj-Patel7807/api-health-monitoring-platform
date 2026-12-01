@@ -43,49 +43,6 @@ describe("validateSecret", () => {
         expect(err).toMatch(/hooks\.slack\.com/);
     });
 
-    it("accepts valid Discord URL", () => {
-        expect(
-            validateSecret(
-                "discord",
-                "https://discord.com/api/webhooks/123/abc",
-            ),
-        ).toBeNull();
-    });
-
-    it("rejects Discord URL with wrong path", () => {
-        const err = validateSecret("discord", "https://discord.gg/abc");
-        expect(err).toMatch(/discord\.com\/api\/webhooks/);
-    });
-
-    it("accepts valid https webhook", () => {
-        expect(
-            validateSecret("webhook", "https://my-service.example.com/hook"),
-        ).toBeNull();
-    });
-
-    it("rejects http webhook (not https)", () => {
-        const err = validateSecret(
-            "webhook",
-            "http://my-service.example.com/hook",
-        );
-        expect(err).toMatch(/https/);
-    });
-
-    it("rejects webhook targeting localhost (SSRF)", () => {
-        const err = validateSecret("webhook", "https://localhost/hook");
-        expect(err).toMatch(/private/i);
-    });
-
-    it("rejects webhook targeting 192.168.x.x (SSRF)", () => {
-        const err = validateSecret("webhook", "https://192.168.0.1/hook");
-        expect(err).toMatch(/private/i);
-    });
-
-    it("rejects webhook targeting 10.x.x.x (SSRF)", () => {
-        const err = validateSecret("webhook", "https://10.0.0.1/hook");
-        expect(err).toMatch(/private/i);
-    });
-
     it("accepts valid email", () => {
         expect(validateSecret("email", "alerts@example.com")).toBeNull();
     });
@@ -189,6 +146,22 @@ describe("ChannelFormPage — create mode", () => {
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
         localStorage.clear();
+    });
+
+    it("offers only Slack and Email as channel types", async () => {
+        renderApp(
+            "/channels/new",
+            vi.fn(async () => Response.json({ items: [] })),
+        );
+        expect(
+            await screen.findByRole("option", { name: "Slack" }),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByRole("option", { name: "Email" }),
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole("option", { name: /discord|webhook/i }),
+        ).toBeNull();
     });
 
     it("shows required errors when submitting empty form", async () => {

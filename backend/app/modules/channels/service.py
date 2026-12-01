@@ -70,6 +70,7 @@ async def get_channel(
         NotificationChannel.id == channel_id,
         NotificationChannel.team_id == team_id,
         NotificationChannel.deleted_at.is_(None),
+        NotificationChannel.type.in_(tuple(ChannelType)),
     )
     result = await db.execute(stmt)
     return result.scalar_one_or_none()
@@ -90,6 +91,7 @@ async def list_channels(
     stmt = select(NotificationChannel).where(
         NotificationChannel.team_id == team_id,
         NotificationChannel.deleted_at.is_(None),
+        NotificationChannel.type.in_(tuple(ChannelType)),
     )
     if monitor_id is not None:
         stmt = stmt.where(NotificationChannel.monitor_id == monitor_id)

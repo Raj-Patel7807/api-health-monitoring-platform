@@ -9,7 +9,6 @@ Tests:
 6. create_delivery_rows is idempotent (no duplicates on second call).
 7. send_alert_task skips already-sent deliveries.
 8. SlackSender calls the webhook URL with correct payload (mocked httpx).
-9. DiscordSender calls the webhook URL with correct payload (mocked httpx).
 10. A failed Slack send sets status=failed, attempt_count=1, sanitized error_message.
 11. A failed channel does not block other channels.
 12. Secret is never logged or stored in error_message.
@@ -31,7 +30,7 @@ from app.db.base import Base
 from app.modules.alerts.models import AlertDelivery, DeliveryEventType, DeliveryStatus
 from app.modules.alerts.senders import (
     AlertMessage,
-    DiscordSender,
+    EmailSender,
     SlackSender,
     get_sender,
 )
@@ -207,7 +206,8 @@ def test_pick_channels_falls_back_to_team_wide(session: Session) -> None:
     team_id = _make_team_id()
     monitor = _make_monitor(session, team_id)
 
-    # Only team-wide channel
+    # Retired monitor overrides must allow delivery to the supported team channel.
+    _make_channel(session, team_id, monitor_id=monitor.id, channel_type="discord")
     team_ch = _make_channel(session, team_id, monitor_id=None)
 
     result = pick_channels(session, monitor.id, team_id)
@@ -261,7 +261,7 @@ def test_create_delivery_rows_creates_rows(session: Session) -> None:
     monitor = _make_monitor(session, team_id)
     incident = _make_incident(session, monitor)
     ch1 = _make_channel(session, team_id)
-    ch2 = _make_channel(session, team_id, channel_type="discord")
+    ch2 = _make_channel(session, team_id, channel_type="email")
 
     deliveries = create_delivery_rows(session, incident.id, [ch1, ch2], "opened")
     assert len(deliveries) == 2
@@ -375,47 +375,6 @@ def test_slack_sender_posts_correct_payload() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 9. DiscordSender: calls webhook with correct payload
-# ---------------------------------------------------------------------------
-
-
-def test_discord_sender_posts_correct_payload() -> None:
-    from app.core.crypto import encrypt
-
-    secret_url = "https://discord.com/api/webhooks/123/TOKEN"
-    encrypted = encrypt(secret_url)
-
-    channel = MagicMock()
-    channel.secret_ref = encrypted
-
-    message = AlertMessage(
-        monitor_name="Prod API",
-        monitor_url="https://prod.example.com",
-        event_type="resolved",
-        checked_at=datetime(2026, 11, 13, 11, 0, 0, tzinfo=UTC),
-        failure_reason=None,
-    )
-
-    mock_response = MagicMock()
-    mock_response.raise_for_status.return_value = None
-
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = mock_client_cls.return_value.__enter__.return_value
-        mock_client.post.return_value = mock_response
-
-        DiscordSender().send(channel, message)
-
-        call_args = mock_client.post.call_args
-        url_called = call_args[0][0]
-        payload = call_args[1]["json"]
-
-    assert url_called == secret_url
-    assert "content" in payload
-    assert "[RESOLVED]" in payload["content"]
-    assert "Prod API" in payload["content"]
-
-
-# ---------------------------------------------------------------------------
 # 10. Failed Slack send sets status=failed, attempt_count=1, sanitized error_message
 # ---------------------------------------------------------------------------
 
@@ -490,9 +449,9 @@ def test_failed_channel_does_not_block_others(session: Session) -> None:
     incident = _make_incident(session, monitor)
 
     failing_url = "https://hooks.slack.com/services/FAIL/FAIL/FAIL"
-    good_url = "https://discord.com/api/webhooks/999/GOOD"
+    good_url = "https://hooks.slack.com/services/GOOD/GOOD/GOOD"
     ch_fail = _make_channel(session, team_id, channel_type="slack", secret_ref=encrypt(failing_url))
-    ch_good = _make_channel(session, team_id, channel_type="discord", secret_ref=encrypt(good_url))
+    ch_good = _make_channel(session, team_id, channel_type="slack", secret_ref=encrypt(good_url))
 
     deliveries = create_delivery_rows(session, incident.id, [ch_fail, ch_good], "opened")
     session.commit()
@@ -607,59 +566,47 @@ def test_secret_never_in_error_message(session: Session) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_get_sender_raises_for_unknown_type() -> None:
+@pytest.mark.parametrize("kind", ["discord", "webhook", "telegram"])
+def test_get_sender_rejects_unsupported_types(kind) -> None:
     with pytest.raises(ValueError, match="Unsupported alert channel type"):
-        get_sender("telegram")
-
-    assert get_sender("email")
-    assert get_sender("webhook")
-
-    # Known types must not raise
+        get_sender(kind)
+    assert isinstance(get_sender("email"), EmailSender)
     assert isinstance(get_sender("slack"), SlackSender)
-    assert isinstance(get_sender("discord"), DiscordSender)
 
 
-def test_email_and_webhook_deliver_structured_incident_without_secondary_log():
-    import hashlib
-    import hmac
-    import json
-    from email.message import EmailMessage
-
-    import httpx
-
-    from app.core.config import get_settings
-    from app.core.crypto import encrypt
-
+def test_email_channel_sends_incident_to_its_recipient():
     message = AlertMessage("Payments", "https://example.com", "resolved", datetime.now(UTC))
     channel = MagicMock(secret_ref=encrypt("owner@example.com"))
-    with patch("smtplib.SMTP") as smtp:
+    with patch("app.services.email_sender.send_email") as send:
         get_sender("email").send(channel, message)
-        mail = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
-        assert isinstance(mail, EmailMessage)
-        assert mail["To"] == "owner@example.com"
-        assert "[RESOLVED] Payments" in mail.get_content()
+    recipient, subject, body = send.call_args.args
+    assert recipient == "owner@example.com"
+    assert subject == "[RESOLVED] Payments"
+    assert "[RESOLVED] Payments" in body
 
-    channel.secret_ref = encrypt("https://example.com/hooks/test")
-    requests = []
 
-    def receive(request):
-        requests.append(request)
-        return httpx.Response(204)
+@pytest.mark.parametrize("kind", ["discord", "webhook"])
+def test_already_queued_retired_channel_records_failure_without_sending(session, kind):
+    from contextlib import nullcontext
 
-    client = httpx.Client(transport=httpx.MockTransport(receive))
+    from app.modules.alerts.dispatcher import create_delivery_rows
+    from app.workers.tasks import send_alert_task
+
+    team_id = _make_team_id()
+    monitor = _make_monitor(session, team_id)
+    incident = _make_incident(session, monitor)
+    channel = _make_channel(session, team_id, channel_type=kind)
+    (delivery,) = create_delivery_rows(session, incident.id, [channel], "opened")
+    session.commit()
     with (
-        patch("httpx.Client", return_value=client),
-        patch("app.services.webhook_sender.is_public_target", return_value=True),
-        patch.object(get_settings(), "webhook_secret", "test-signature"),
+        patch("app.workers.tasks.get_db_session", return_value=nullcontext(session)),
+        patch("app.modules.alerts.senders.get_sender") as sender,
     ):
-        get_sender("webhook").send(channel, message)
-    assert len(requests) == 1
-    body = requests[0].content
-    assert json.loads(body)["event_type"] == "resolved"
-    assert (
-        requests[0].headers["X-Monitoring-Signature"]
-        == hmac.new(b"test-signature", body, hashlib.sha256).hexdigest()
-    )
+        send_alert_task.run(str(delivery.id))
+    sender.assert_not_called()
+    session.refresh(delivery)
+    assert delivery.status == DeliveryStatus.FAILED
+    assert "retired" in delivery.error_message
 
 
 def test_interrupted_provider_attempt_is_not_replayed(session, monkeypatch):

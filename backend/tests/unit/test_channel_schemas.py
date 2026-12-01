@@ -2,7 +2,6 @@
 
 Covers:
 - Secret validation per channel type (happy path and error cases)
-- SSRF guard for webhook type
 - display hint generation
 - Field validation (name length, required fields)
 - ChannelUpdateRequest (partial fields, type/monitor_id immutability is at router level)
@@ -40,48 +39,6 @@ class TestValidateSecretSlack:
     def test_rejects_empty(self) -> None:
         with pytest.raises(PydanticCustomError):
             _validate_secret(ChannelType.slack, "   ")
-
-
-class TestValidateSecretDiscord:
-    def test_valid_discord_url(self) -> None:
-        result = _validate_secret(
-            ChannelType.discord,
-            "https://discord.com/api/webhooks/123/abc",
-        )
-        assert result.startswith("https://discord.com/api/webhooks/")
-
-    def test_rejects_wrong_host(self) -> None:
-        with pytest.raises(PydanticCustomError, match="discord.com/api/webhooks/"):
-            _validate_secret(ChannelType.discord, "https://discord.gg/123")
-
-
-class TestValidateSecretWebhook:
-    def test_valid_public_https(self) -> None:
-        result = _validate_secret(
-            ChannelType.webhook,
-            "https://my-service.example.com/hook",
-        )
-        assert result.startswith("https://")
-
-    def test_rejects_http(self) -> None:
-        with pytest.raises(PydanticCustomError, match="https://"):
-            _validate_secret(ChannelType.webhook, "http://my-service.example.com/hook")
-
-    def test_rejects_localhost(self) -> None:
-        with pytest.raises(PydanticCustomError, match="private"):
-            _validate_secret(ChannelType.webhook, "https://localhost/hook")
-
-    def test_rejects_127_0_0_1(self) -> None:
-        with pytest.raises(PydanticCustomError, match="private"):
-            _validate_secret(ChannelType.webhook, "https://127.0.0.1/hook")
-
-    def test_rejects_private_rfc1918(self) -> None:
-        with pytest.raises(PydanticCustomError, match="private"):
-            _validate_secret(ChannelType.webhook, "https://192.168.1.1/hook")
-
-    def test_rejects_10_dot_prefix(self) -> None:
-        with pytest.raises(PydanticCustomError, match="private"):
-            _validate_secret(ChannelType.webhook, "https://10.0.0.1/hook")
 
 
 class TestValidateSecretEmail:
@@ -205,15 +162,3 @@ class TestChannelUpdateRequest:
         req = ChannelUpdateRequest(name="New Name")
         assert req.name == "New Name"
         assert req.is_enabled is None
-
-
-@pytest.mark.parametrize(
-    "address", ["https://[", "https://example.com:bad/path", "https://username:secret@example.com"]
-)
-def test_malformed_webhook_address_is_a_validation_error(address):
-    from pydantic import ValidationError
-
-    from app.modules.channels.schemas import ChannelCreateRequest
-
-    with pytest.raises(ValidationError):
-        ChannelCreateRequest(type="webhook", name="Test", secret_value=address)

@@ -12,14 +12,10 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/api_health"
     redis_url: str = "redis://localhost:6379/0"
-    # Email sender configuration
-    smtp_host: str = "localhost"
-    smtp_port: int = 587
-    smtp_user: str = ""
-    smtp_password: str = ""
-    email_from: str = "noreply@example.com"
-    # Webhook configuration
-    webhook_secret: str = ""
+    gmail_client_id: str = ""
+    gmail_client_secret: str = ""
+    gmail_refresh_token: str = ""
+    email_from: str = ""
     llm_enabled: bool = False
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.0-flash-lite"

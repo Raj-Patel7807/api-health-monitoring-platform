@@ -30,9 +30,7 @@ import "./channels.css";
 
 const TYPE_ICONS: Record<string, string> = {
     slack: "●",
-    discord: "●",
     email: "●",
-    webhook: "●",
 };
 
 function formatDateTime(isoString: string): string {
