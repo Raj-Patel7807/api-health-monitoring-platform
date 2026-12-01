@@ -22,7 +22,14 @@ Use local, test, staging, and production environments. `.env.example` files cont
 | `FRONTEND_URL` | No | `http://localhost:5173`; base URL used to construct verification email links. |
 | `EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS` | No | `24`; validity window for email verification tokens. |
 
-The worker sends email through `SMTP_HOST` and `SMTP_PORT` (default 587) with STARTTLS. Set `EMAIL_FROM` and, for authenticated relays, `SMTP_USER` and `SMTP_PASSWORD`. Configure these in the root Compose `.env`. Generic HTTPS webhooks receive incident JSON. Set `WEBHOOK_SECRET` to include a hex HMAC-SHA256 of the request body in `X-Monitoring-Signature`.
+## Gmail delivery on Vercel
+
+PulseWatch sends verification emails and incident alerts from one operator-authorized Gmail mailbox over HTTPS. Channel recipients can use any email provider. Signing in to PulseWatch with Google grants no access to a user's mailbox.
+
+1. In Google Cloud, enable the Gmail API, configure the OAuth consent screen, and create a **Web application** OAuth client for the sender. For setup with Google's OAuth Playground, register `https://developers.google.com/oauthplayground` as an authorized redirect URI on that client.
+2. In the Playground settings, select **Use your own OAuth credentials**, enter the sender client ID and secret, and select **Offline** access. Authorize only `https://www.googleapis.com/auth/gmail.send` while signed in to the sending mailbox. Exchange the authorization code for tokens and save the **refresh token**. An external app in Testing issues a refresh token that expires after seven days with this scope. Use an eligible internal app or configure the consent screen for production before relying on alerts. [OAuth Playground](https://developers.google.com/oauthplayground/) · [Google token expiration rules](https://developers.google.com/identity/protocols/oauth2#expiration)
+3. Set `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, and `EMAIL_FROM` in the owning Vercel project's **Production** environment. Use the authorized mailbox address for `EMAIL_FROM` and mark the secret and refresh token as sensitive. Set `FRONTEND_URL` to the public HTTPS site for verification links. For Docker Compose, set the same variables in the root Compose environment file.
+4. Redeploy the Celery worker with the new settings and confirm it consumes the `notifications` queue. Request a verification email for an unverified test account and check that the link opens the deployed site. Incident delivery status appears in the incident's delivery history.
 
 ## Current frontend variables
 

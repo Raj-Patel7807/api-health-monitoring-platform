@@ -51,12 +51,10 @@ services:
       LLM_ENABLED: "false"
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Run python scripts/init_env.py or set ENCRYPTION_KEY}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
-      SMTP_HOST: ${SMTP_HOST:-localhost}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      EMAIL_FROM: ${EMAIL_FROM:-noreply@example.com}
-      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      GMAIL_CLIENT_ID: ${GMAIL_CLIENT_ID:-}
+      GMAIL_CLIENT_SECRET: ${GMAIL_CLIENT_SECRET:-}
+      GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
     depends_on:
       backend: { condition: service_healthy }
       redis: { condition: service_healthy }
