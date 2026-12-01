@@ -32,3 +32,15 @@ def test_different_hashes_for_same_plaintext() -> None:
     # But both must still verify correctly.
     assert verify_password("same-password", h1) is True
     assert verify_password("same-password", h2) is True
+
+
+def test_hash_uses_expected_bcrypt_cost_factor() -> None:
+    """Password hashes must use the configured 12-round bcrypt cost factor."""
+    hashed = hash_password("secret123")
+    assert hashed.startswith("$2b$12$")
+
+
+def test_malformed_hash_returns_false() -> None:
+    """Malformed or empty stored hashes must fail verification safely."""
+    assert verify_password("secret123", "not-a-valid-bcrypt-hash") is False
+    assert verify_password("secret123", "") is False
