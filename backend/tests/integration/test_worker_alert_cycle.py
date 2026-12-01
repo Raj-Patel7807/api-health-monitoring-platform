@@ -45,6 +45,11 @@ def test_worker_delivers_opening_and_recovery_once(monkeypatch):
         lambda **_: CheckResult(str(monitor_id), next(outcomes)),
     )
     received = []
+    mail = []
+    monkeypatch.setattr(
+        "app.services.email_sender.send_email",
+        lambda recipient, subject, body: mail.append((recipient, subject)),
+    )
 
     def provider(request):
         received.append(json.loads(request.content)["text"])
@@ -69,6 +74,14 @@ def test_worker_delivers_opening_and_recovery_once(monkeypatch):
                     name="Ops",
                     configuration={"test": True},
                     secret_ref=encrypt("https://hooks.slack.com/services/test", key=key),
+                )
+            )
+            db.add(
+                NotificationChannel(
+                    team_id=team_id,
+                    type="email",
+                    name="On-call",
+                    secret_ref=encrypt("oncall@example.com", key=key),
                 )
             )
             db.commit()
@@ -103,10 +116,10 @@ def test_worker_delivers_opening_and_recovery_once(monkeypatch):
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     rows = db.execute(stmt).all()
-                    if len(rows) == 2 and all(row.status == "sent" for row in rows):
+                    if len(rows) == 4 and all(row.status == "sent" for row in rows):
                         break
                     time.sleep(0.05)
-                assert rows == [("opened", "sent", 1), ("resolved", "sent", 1)]
+                assert rows == [("opened", "sent", 1)] * 2 + [("resolved", "sent", 1)] * 2
                 assert (
                     db.scalar(select(Incident.status).where(Incident.monitor_id == monitor_id))
                     == "resolved"
@@ -120,6 +133,10 @@ def test_worker_delivers_opening_and_recovery_once(monkeypatch):
                     == 5
                 )
         assert [msg.split()[0] for msg in received] == ["[OPENED]", "[RESOLVED]"]
+        assert mail == [
+            ("oncall@example.com", "[OPENED] Payments"),
+            ("oncall@example.com", "[RESOLVED] Payments"),
+        ]
     finally:
         unregister_b5_hooks()
         get_settings.cache_clear()

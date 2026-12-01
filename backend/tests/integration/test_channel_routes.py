@@ -9,7 +9,7 @@ Test coverage:
 - secret_display_hint is present and non-empty after create/update
 - read_only users receive 403 on all endpoints
 - Team isolation (channel A not visible to team B)
-- 422 for invalid secret per type (Slack URL, SSRF, email)
+- 422 for invalid Slack URLs, email addresses, and retired channel types
 - type and monitor_id cannot be changed via PATCH (only name/enabled/secret)
 - soft delete hides channel from list and subsequent GETs return 404
 """
@@ -326,15 +326,16 @@ async def test_invalid_slack_secret_returns_422(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_webhook_ssrf_rejected(client: AsyncClient) -> None:
-    token = await _register_user(client, "chan_val2@example.com", "Val Team 2")
+@pytest.mark.parametrize("kind", ["discord", "webhook"])
+async def test_retired_channel_types_are_rejected(client: AsyncClient, kind: str) -> None:
+    token = await _register_user(client, f"chan_{kind}@example.com", f"Val {kind}")
     headers = {"Authorization": f"Bearer {token}"}
     resp = await client.post(
         "/api/v1/notification-channels",
         json={
-            "type": "webhook",
-            "name": "SSRF Attempt",
-            "secret_value": "https://192.168.0.1/exfil",
+            "type": kind,
+            "name": "Retired channel",
+            "secret_value": "https://discord.com/api/webhooks/123/token",
         },
         headers=headers,
     )
@@ -431,9 +432,7 @@ async def test_all_channel_types_created_and_encrypted(client: AsyncClient) -> N
 
     test_channels = [
         ("slack", "Slack", "https://hooks.slack.com/services/T11/B11/SLACKSECRET"),
-        ("discord", "Discord", "https://discord.com/api/webhooks/999/DISCORDSECRET"),
         ("email", "Email", "alerts-all@example.com"),
-        ("webhook", "Webhook", "https://api.mycompany.example.com/alerts/endpoint"),
     ]
 
     for c_type, name, secret in test_channels:
@@ -457,6 +456,26 @@ async def test_all_channel_types_created_and_encrypted(client: AsyncClient) -> N
             assert ch.secret_ref is not None
             assert secret not in ch.secret_ref
             assert decrypt(ch.secret_ref) == secret
+
+
+@pytest.mark.asyncio
+async def test_preexisting_retired_channel_is_hidden_and_cannot_be_enabled(client: AsyncClient):
+    from app.modules.channels.models import NotificationChannel
+
+    token = await _register_user(client, "chan_retired@example.com", "Retired Channel Team")
+    headers = {"Authorization": f"Bearer {token}"}
+    profile = await client.get("/api/v1/auth/me", headers=headers)
+    team_id = UUID(profile.json()["team"]["id"])
+    async with _TestSessionFactory() as db:
+        legacy = NotificationChannel(team_id=team_id, type="discord", name="Older channel")
+        db.add(legacy)
+        await db.commit()
+        channel_id = legacy.id
+    path = "/api/v1/notification-channels"
+    listing = await client.get(path, headers=headers)
+    assert listing.status_code == 200 and listing.json()["items"] == []
+    update = await client.patch(f"{path}/{channel_id}", headers=headers, json={"is_enabled": True})
+    assert update.status_code == 404
 
 
 # ---------------------------------------------------------------------------
