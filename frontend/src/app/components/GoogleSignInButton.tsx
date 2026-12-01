@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 declare global {
     interface Window {
@@ -20,7 +20,7 @@ declare global {
                             shape?:
                                 "rectangular" | "pill" | "circle" | "square";
                             logo_alignment?: "left" | "center";
-                            width?: number | string;
+                            width?: number;
                         },
                     ) => void;
                     prompt: () => void;
@@ -37,6 +37,34 @@ interface GoogleSignInButtonProps {
     disabled?: boolean;
 }
 
+type SdkStatus = "idle" | "loading" | "ready" | "error";
+
+const DEFAULT_GOOGLE_BUTTON_WIDTH = 364;
+const MIN_GOOGLE_BUTTON_WIDTH = 120;
+const MAX_GOOGLE_BUTTON_WIDTH = 400;
+
+function resolveIsDarkTheme(): boolean {
+    const theme = document.documentElement.dataset.theme;
+    if (theme === "dark") return true;
+    if (theme === "light") return false;
+    return (
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches
+    );
+}
+
+function measureButtonWidth(element: HTMLElement | null): number {
+    const rawWidth = element?.getBoundingClientRect().width ?? 0;
+    if (!Number.isFinite(rawWidth) || rawWidth <= 0) {
+        return DEFAULT_GOOGLE_BUTTON_WIDTH;
+    }
+    // Google Identity Services renderButton requires a pixel number between 120 and 400.
+    return Math.min(
+        MAX_GOOGLE_BUTTON_WIDTH,
+        Math.max(MIN_GOOGLE_BUTTON_WIDTH, Math.floor(rawWidth)),
+    );
+}
+
 export function GoogleSignInButton({
     onSuccess,
     onError,
@@ -46,6 +74,14 @@ export function GoogleSignInButton({
     const containerRef = useRef<HTMLDivElement>(null);
     const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as
         string | undefined;
+    const [isDark, setIsDark] = useState<boolean>(resolveIsDarkTheme);
+    const [buttonWidth, setButtonWidth] = useState<number>(
+        DEFAULT_GOOGLE_BUTTON_WIDTH,
+    );
+    const [sdkStatus, setSdkStatus] = useState<SdkStatus>(() => {
+        if (!clientId) return "idle";
+        return window.google?.accounts?.id ? "ready" : "loading";
+    });
 
     const callbacks = useRef({ onSuccess, onError, disabled });
     useEffect(() => {
@@ -54,48 +90,78 @@ export function GoogleSignInButton({
     }, [onSuccess, onError, disabled]);
 
     useEffect(() => {
+        const updateTheme = () => setIsDark(resolveIsDarkTheme());
+        updateTheme();
+
+        const observer =
+            typeof MutationObserver !== "undefined"
+                ? new MutationObserver(updateTheme)
+                : null;
+        observer?.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ["data-theme"],
+        });
+
+        const mediaQuery =
+            typeof window.matchMedia === "function"
+                ? window.matchMedia("(prefers-color-scheme: dark)")
+                : null;
+        mediaQuery?.addEventListener("change", updateTheme);
+
+        return () => {
+            observer?.disconnect();
+            mediaQuery?.removeEventListener("change", updateTheme);
+        };
+    }, []);
+
+    useEffect(() => {
+        const container = containerRef.current;
+        if (!clientId || !container) return;
+
+        const syncWidth = () => {
+            const next = measureButtonWidth(container);
+            setButtonWidth((prev) => (prev === next ? prev : next));
+        };
+
+        syncWidth();
+        if (typeof ResizeObserver === "undefined") return;
+
+        const observer = new ResizeObserver(syncWidth);
+        observer.observe(container);
+        return () => observer.disconnect();
+    }, [clientId]);
+
+    useEffect(() => {
         if (!clientId) {
+            setSdkStatus("idle");
             return;
         }
 
-        const container = containerRef.current;
         let mounted = true;
-        const renderGoogleButton = () => {
-            if (window.google?.accounts?.id && containerRef.current) {
-                try {
-                    window.google.accounts.id.initialize({
-                        client_id: clientId,
-                        callback: (response) => {
-                            if (!mounted || callbacks.current.disabled) return;
-                            if (response.credential) {
-                                callbacks.current.onSuccess(
-                                    response.credential,
-                                );
-                            } else {
-                                callbacks.current.onError(
-                                    "No credential returned from Google.",
-                                );
-                            }
-                        },
-                    });
-
-                    window.google.accounts.id.renderButton(
-                        containerRef.current,
-                        {
-                            theme: "outline",
-                            size: "large",
-                            text: textType,
-                            shape: "rectangular",
-                            width: "100%",
-                        },
-                    );
-                } catch (err) {
-                    callbacks.current.onError(
-                        err instanceof Error
-                            ? err.message
-                            : "Failed to initialize Google Sign-In.",
-                    );
-                }
+        const initializeGoogleClient = () => {
+            if (!window.google?.accounts?.id) return;
+            try {
+                window.google.accounts.id.initialize({
+                    client_id: clientId,
+                    callback: (response) => {
+                        if (!mounted || callbacks.current.disabled) return;
+                        if (response.credential) {
+                            callbacks.current.onSuccess(response.credential);
+                        } else {
+                            callbacks.current.onError(
+                                "No credential returned from Google.",
+                            );
+                        }
+                    },
+                });
+                setSdkStatus("ready");
+            } catch (err) {
+                setSdkStatus("error");
+                callbacks.current.onError(
+                    err instanceof Error
+                        ? err.message
+                        : "Failed to initialize Google Sign-In.",
+                );
             }
         };
 
@@ -105,13 +171,17 @@ export function GoogleSignInButton({
         const script = existing ?? document.createElement("script");
         function unavailable() {
             script.remove();
+            setSdkStatus("error");
             callbacks.current.onError(
                 "Google sign-in is unavailable. You can still sign in with email.",
             );
         }
-        if (window.google?.accounts?.id) renderGoogleButton();
-        else {
-            script.addEventListener("load", renderGoogleButton);
+
+        if (window.google?.accounts?.id) {
+            initializeGoogleClient();
+        } else {
+            setSdkStatus("loading");
+            script.addEventListener("load", initializeGoogleClient);
             script.addEventListener("error", unavailable);
             if (!existing) {
                 script.id = "google-identity-client";
@@ -122,21 +192,68 @@ export function GoogleSignInButton({
         }
         return () => {
             mounted = false;
-            script.removeEventListener("load", renderGoogleButton);
+            script.removeEventListener("load", initializeGoogleClient);
             script.removeEventListener("error", unavailable);
-            container?.replaceChildren();
         };
-    }, [clientId, textType]);
+    }, [clientId]);
+
+    useEffect(() => {
+        const container = containerRef.current;
+        if (
+            !clientId ||
+            sdkStatus !== "ready" ||
+            !container ||
+            !window.google?.accounts?.id
+        ) {
+            return;
+        }
+
+        try {
+            container.replaceChildren();
+            window.google.accounts.id.renderButton(container, {
+                theme: isDark ? "filled_black" : "outline",
+                size: "large",
+                text: textType,
+                shape: "rectangular",
+                logo_alignment: "center",
+                width: buttonWidth,
+            });
+        } catch (err) {
+            callbacks.current.onError(
+                err instanceof Error
+                    ? err.message
+                    : "Failed to initialize Google Sign-In.",
+            );
+        }
+
+        return () => {
+            container.replaceChildren();
+        };
+    }, [clientId, sdkStatus, textType, isDark, buttonWidth]);
 
     return (
-        <div className="google-auth-wrapper">
-            <div
-                ref={containerRef}
-                id="google-signin-btn-container"
-                className="google-btn-container"
-            />
-            {/* Fallback button when Google client ID is not configured or in tests */}
-            {!clientId && (
+        <div
+            className="google-auth-wrapper"
+            data-disabled={disabled}
+            data-status={sdkStatus}
+        >
+            {clientId ? (
+                <>
+                    {sdkStatus === "loading" && (
+                        <div
+                            className="pulse-skeleton google-btn-skeleton"
+                            aria-hidden="true"
+                        >
+                            <span />
+                        </div>
+                    )}
+                    <div
+                        ref={containerRef}
+                        id="google-signin-btn-container"
+                        className="google-btn-container"
+                    />
+                </>
+            ) : (
                 <button
                     type="button"
                     className="google-btn-fallback"
