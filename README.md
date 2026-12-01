@@ -23,6 +23,8 @@ On Windows, when starting the backend without the development reloader, use `uv 
 
 ## Deploy to Vercel
 
+Configure the Gmail sender mailbox for signup verification and incident email before deploying the worker. [Gmail setup for Vercel](docs/engineering/CONFIG.md#gmail-delivery-on-vercel)
+
 Link the repository root to one Vercel project. The root `vercel.json` routes the dashboard and API on the same domain. In the project's Production environment, set `DATABASE_URL` to the Aiven PostgreSQL URI using `postgresql+psycopg://`, and reuse the deployment's `ENCRYPTION_KEY` and `JWT_SECRET_KEY`. Enter these as server-side sensitive variables. The frontend build uses relative API URLs. For a new release with database changes, apply `alembic upgrade head` to the target database before promoting the release.
 
 ```powershell

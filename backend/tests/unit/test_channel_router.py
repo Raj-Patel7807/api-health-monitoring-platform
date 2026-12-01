@@ -121,35 +121,6 @@ async def test_create_slack_channel_success(mock_team_context: TeamContext) -> N
 
 
 @pytest.mark.asyncio
-async def test_create_discord_channel_success(mock_team_context: TeamContext) -> None:
-    app.dependency_overrides[_require_channel_access] = lambda: mock_team_context
-    mock_db = AsyncMock()
-    app.dependency_overrides[get_db] = lambda: mock_db
-
-    dummy = _make_dummy_channel(
-        team_id=mock_team_context.team.id,
-        channel_type="discord",
-        name="Discord Alerts",
-        secret_display_hint="discord.com/…/xyz",
-    )
-
-    with patch("app.modules.channels.service.create_channel", new=AsyncMock(return_value=dummy)):
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-            resp = await ac.post(
-                "/api/v1/notification-channels",
-                json={
-                    "type": "discord",
-                    "name": "Discord Alerts",
-                    "secret_value": "https://discord.com/api/webhooks/123/xyz",
-                },
-            )
-            assert resp.status_code == 201
-            assert resp.json()["type"] == "discord"
-
-    app.dependency_overrides.clear()
-
-
-@pytest.mark.asyncio
 async def test_create_email_channel_success(mock_team_context: TeamContext) -> None:
     app.dependency_overrides[_require_channel_access] = lambda: mock_team_context
     mock_db = AsyncMock()
@@ -178,37 +149,8 @@ async def test_create_email_channel_success(mock_team_context: TeamContext) -> N
     app.dependency_overrides.clear()
 
 
-@pytest.mark.asyncio
-async def test_create_webhook_channel_success(mock_team_context: TeamContext) -> None:
-    app.dependency_overrides[_require_channel_access] = lambda: mock_team_context
-    mock_db = AsyncMock()
-    app.dependency_overrides[get_db] = lambda: mock_db
-
-    dummy = _make_dummy_channel(
-        team_id=mock_team_context.team.id,
-        channel_type="webhook",
-        name="Generic Hook",
-        secret_display_hint="api.example.com/…/hook",
-    )
-
-    with patch("app.modules.channels.service.create_channel", new=AsyncMock(return_value=dummy)):
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-            resp = await ac.post(
-                "/api/v1/notification-channels",
-                json={
-                    "type": "webhook",
-                    "name": "Generic Hook",
-                    "secret_value": "https://api.example.com/alerts/hook",
-                },
-            )
-            assert resp.status_code == 201
-            assert resp.json()["type"] == "webhook"
-
-    app.dependency_overrides.clear()
-
-
 # ---------------------------------------------------------------------------
-# Validation & SSRF rejection tests (422)
+# Channel validation errors (422)
 # ---------------------------------------------------------------------------
 
 
@@ -218,14 +160,6 @@ async def test_create_webhook_channel_success(mock_team_context: TeamContext) ->
     [
         ("slack", "https://evil.example.com/hook"),
         ("slack", "http://hooks.slack.com/services/bad"),
-        ("discord", "https://discord.gg/invite"),
-        ("discord", "http://discord.com/api/webhooks/123"),
-        ("webhook", "http://api.example.com/insecure"),
-        ("webhook", "https://localhost/hook"),
-        ("webhook", "https://127.0.0.1:8000/hook"),
-        ("webhook", "https://192.168.1.1/hook"),
-        ("webhook", "https://10.0.0.1/hook"),
-        ("webhook", "https://[::1]/hook"),
         ("email", "not-an-email"),
         ("email", "missing-at.com"),
     ],

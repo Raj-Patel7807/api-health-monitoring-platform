@@ -17,7 +17,7 @@ from sqlalchemy import ColumnElement, select
 from sqlalchemy.orm import Session
 
 from app.modules.alerts.models import AlertDelivery, DeliveryEventType, DeliveryStatus
-from app.modules.channels.models import NotificationChannel
+from app.modules.channels.models import ChannelType, NotificationChannel
 
 
 def pick_channels(session: Session, monitor_id: UUID, team_id: UUID) -> list[NotificationChannel]:
@@ -26,32 +26,16 @@ def pick_channels(session: Session, monitor_id: UUID, team_id: UUID) -> list[Not
     Precedence: monitor-specific channels first; falls back to team-wide when none.
     Skips disabled (is_enabled=False) and soft-deleted (deleted_at IS NOT NULL) channels.
     """
-    # Try monitor-specific channels first
-    monitor_channels: list[NotificationChannel] = list(
-        session.execute(
-            select(NotificationChannel).where(
-                NotificationChannel.monitor_id == monitor_id,
-                NotificationChannel.team_id == team_id,
-                NotificationChannel.is_enabled.is_(True),
-                NotificationChannel.deleted_at.is_(None),
-            )
-        ).scalars()
+    eligible = select(NotificationChannel).where(
+        NotificationChannel.team_id == team_id,
+        NotificationChannel.type.in_(tuple(ChannelType)),
+        NotificationChannel.is_enabled.is_(True),
+        NotificationChannel.deleted_at.is_(None),
     )
-    if monitor_channels:
-        return monitor_channels
-
-    # Fall back to team-wide channels (monitor_id IS NULL)
-    team_channels: list[NotificationChannel] = list(
-        session.execute(
-            select(NotificationChannel).where(
-                NotificationChannel.monitor_id.is_(None),
-                NotificationChannel.team_id == team_id,
-                NotificationChannel.is_enabled.is_(True),
-                NotificationChannel.deleted_at.is_(None),
-            )
-        ).scalars()
+    specific = list(session.scalars(eligible.where(NotificationChannel.monitor_id == monitor_id)))
+    return specific or list(
+        session.scalars(eligible.where(NotificationChannel.monitor_id.is_(None)))
     )
-    return team_channels
 
 
 def create_delivery_rows(
