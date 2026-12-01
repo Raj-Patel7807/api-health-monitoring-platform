@@ -1,6 +1,5 @@
 """Unit tests for Google OAuth and Email Verification (US-01 extension)."""
 
-import smtplib
 from collections.abc import AsyncGenerator, Generator
 from unittest.mock import patch
 from uuid import uuid4
@@ -19,6 +18,7 @@ from app.db.base import Base
 from app.db.models import Team, TeamMembership, TeamRole, User
 from app.db.session import get_db
 from app.main import app
+from app.services.email_sender import EmailDeliveryError, TemporaryEmailDeliveryError
 
 _SQLITE_URL = "sqlite+aiosqlite:///:memory:"
 _engine = create_async_engine(
@@ -441,7 +441,7 @@ def test_send_verification_email_task_retries_transient_error() -> None:
         ) as mock_retry,
         patch(
             "app.services.email_sender.send_email",
-            side_effect=smtplib.SMTPConnectError(111, "Connection refused"),
+            side_effect=TemporaryEmailDeliveryError("Gmail unavailable"),
         ),
         pytest.raises(RuntimeError, match="retry called"),
     ):
@@ -462,9 +462,9 @@ def test_send_verification_email_task_raises_permanent_auth_error() -> None:
         patch.object(send_verification_email, "retry") as mock_retry,
         patch(
             "app.services.email_sender.send_email",
-            side_effect=smtplib.SMTPAuthenticationError(535, "Auth failed"),
+            side_effect=EmailDeliveryError("Sender authorization expired"),
         ),
-        pytest.raises(smtplib.SMTPAuthenticationError),
+        pytest.raises(EmailDeliveryError),
     ):
         send_verification_email(
             "test@example.com",
@@ -487,22 +487,3 @@ def test_verification_email_points_to_the_configured_frontend(
     assert address == "team@example.com"
     assert "PulseWatch" in subject
     assert "https://workspace.example.test/verify-email?token=sample-token" in body
-
-
-@pytest.mark.parametrize("code,retry", [(450, True), (550, False)])
-def test_verification_delivery_retries_only_temporary_responses(code: int, retry: bool) -> None:
-    from app.workers.tasks import send_verification_email
-
-    failure = smtplib.SMTPResponseException(code, "delivery failed")
-    with (
-        patch("app.services.email_sender.send_email", side_effect=failure),
-        patch.object(
-            send_verification_email, "retry", side_effect=RuntimeError("retry")
-        ) as schedule,
-        pytest.raises(RuntimeError if retry else smtplib.SMTPResponseException),
-    ):
-        send_verification_email("team@example.com", "token")
-    if retry:
-        schedule.assert_called_once_with(exc=failure, countdown=60)
-    else:
-        schedule.assert_not_called()
