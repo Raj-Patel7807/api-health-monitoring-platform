@@ -144,3 +144,18 @@ def test_only_unexpired_reset_tokens_can_be_used_for_recovery(monkeypatch):
     assert tokens.decode_password_reset_token(token)["pwdv"] == 2
     with pytest.raises(HTTPException):
         tokens.decode_access_token(token)
+
+
+def test_password_reset_token_expires_at_thirty_minutes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime
+
+    import app.auth.tokens as tokens
+
+    assert tokens.PASSWORD_RESET_MINUTES == 30
+    base = datetime.now(UTC).replace(microsecond=0)
+    with monkeypatch.context() as clock:
+        clock.setattr(tokens, "_now_utc", lambda: base)
+        token = tokens.create_password_reset_token("user-id", "account@example.com", 1)
+
+    payload = tokens.decode_password_reset_token(token)
+    assert payload["exp"] - payload["iat"] == 30 * 60

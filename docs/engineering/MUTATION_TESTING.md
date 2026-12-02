@@ -55,6 +55,28 @@ Run command from repository root:
 
 ---
 
+## Follow-up Pass (Post-PR #87 & PR #94)
+
+After PR #86 was merged, PR #87 (Gmail API email transport & channel-type filtering) and PR #94 (password recovery & `password_version` session invalidation) modified four previously tested modules and added/updated `app/services/email_sender.py` and `app/auth/dependencies.py`. Those two modules were added to `scripts/mutation_test.py` and all six affected modules were evaluated (**107 mutants**):
+
+| Module | Mutants | Before Killed | Before Score | After Killed | After Score | Delta |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `app/auth/tokens.py` | 22 | 21 | 95.5% | 22 | 100.0% | +4.5% |
+| `app/auth/dependencies.py` | 12 | 4 | 33.3% | 12 | 100.0% | +66.7% |
+| `app/modules/alerts/dispatcher.py` | 13 | 13 | 100.0% | 13 | 100.0% | 0.0% |
+| `app/modules/alerts/senders.py` | 14 | 14 | 100.0% | 14 | 100.0% | 0.0% |
+| `app/modules/channels/service.py` | 22 | 22 | 100.0% | 22 | 100.0% | 0.0% |
+| `app/services/email_sender.py` | 24 | 19 | 79.2% | 24 | 100.0% | +20.8% |
+| **TOTAL** | **107** | **93** | **86.9%** | **107** | **100.0%** | **+13.1%** |
+
+### Follow-up Tests Added
+
+- `backend/tests/unit/test_auth_dependencies.py`: Verified `_bearer.auto_error is True`, real SQLite user lookup by `User.id`, matching/omitted `pwdv` (`0`) vs. stale/missing `pwdv` returning `401` (`Session expired`).
+- `backend/tests/unit/test_email_sender.py`: Added HTTP `408` and `500` transient error classification cases and pinned `timeout=10` and `allow_redirects=False` on `AuthorizedSession.post`.
+- `backend/tests/unit/test_auth_tokens.py`: Pinned `PASSWORD_RESET_MINUTES == 30` and exact `exp - iat == 1800` seconds.
+
+---
+
 ## Key Weaknesses Identified and Fixed
 
 1. **SSRF validation (`app/modules/importer/ssrf.py`, 46.0% → 98.0%)**: Added `test_ssrf_edge_cases_and_dns_resolution` in `backend/tests/unit/test_importer_service.py` covering empty/whitespace URLs, malformed IPv6 URLs, missing hostnames, `.local`/`.internal` suffixes, public vs. multicast IP literals, HTTP (80) vs. HTTPS (443) DNS resolution ports, `socket.gaierror` handling for single-label vs. dotted domains, and unexpected socket errors.
