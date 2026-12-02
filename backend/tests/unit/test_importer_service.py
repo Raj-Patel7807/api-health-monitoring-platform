@@ -184,3 +184,69 @@ async def test_commit_import_service() -> None:
         assert m1.url == "https://example.com/ping"
 
     await engine.dispose()
+
+
+def test_ssrf_edge_cases_and_dns_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cover empty/malformed URLs, public/multicast IP literals, DNS ports, and gaierror."""
+    import socket
+
+    # Empty / whitespace URLs
+    assert is_safe_url("") == (False, "URL cannot be empty.")
+    assert is_safe_url("   ") == (False, "URL cannot be empty.")
+
+    # Malformed URL (invalid IPv6 literal causes urlparse/port parsing failure)
+    ok_malformed, _ = is_safe_url("http://[::1")
+    assert ok_malformed is False
+
+    # Missing hostname
+    ok_no_host, err_no_host = is_safe_url("http:///only-path")
+    assert ok_no_host is False
+    assert "missing a valid hostname" in (err_no_host or "").lower()
+
+    # Blocked suffixes
+    assert is_safe_url("https://service.local/api")[0] is False
+    assert is_safe_url("https://metadata.google.internal/computeMetadata")[0] is False
+    assert is_safe_url("https://db.internal/status")[0] is False
+
+    # Public IP literal allowed; multicast/reserved literal blocked
+    assert is_safe_url("https://8.8.8.8/dns-query") == (True, None)
+    assert is_safe_url("http://224.0.0.1/multicast")[0] is False
+
+    # Verify DNS port selection (80 for http, 443 for https) and private vs public DNS results
+    seen_ports: list[int] = []
+
+    def fake_getaddrinfo_private(host: str, port: int, proto: int = 0):
+        seen_ports.append(port)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.10.5", port))]
+
+    monkeypatch.setattr("app.modules.importer.ssrf.socket.getaddrinfo", fake_getaddrinfo_private)
+    assert is_safe_url("http://rebind.example.com/hook")[0] is False
+    assert is_safe_url("https://rebind.example.com/hook")[0] is False
+    assert seen_ports == [80, 443]
+
+    # Public DNS resolution succeeds
+    monkeypatch.setattr(
+        "app.modules.importer.ssrf.socket.getaddrinfo",
+        lambda host, port, proto=0: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))
+        ],
+    )
+    assert is_safe_url("https://example.com/health") == (True, None)
+
+    # DNS gaierror: dotted hostname allowed in offline tests, single-label or leading-dot blocked
+    def fake_gaierror(*_args: object, **_kwargs: object):
+        raise socket.gaierror("Name or service not known")
+
+    monkeypatch.setattr("app.modules.importer.ssrf.socket.getaddrinfo", fake_gaierror)
+    assert is_safe_url("https://offline.example.com/health") == (True, None)
+    assert is_safe_url("http://intranet/health")[0] is False
+    assert is_safe_url("http://.example.com/health")[0] is False
+
+    # Unexpected socket error is safely rejected
+    def fake_unexpected(*_args: object, **_kwargs: object):
+        raise RuntimeError("socket failure")
+
+    monkeypatch.setattr("app.modules.importer.ssrf.socket.getaddrinfo", fake_unexpected)
+    ok_err, err_msg = is_safe_url("https://example.com/health")
+    assert ok_err is False
+    assert "error validating host" in (err_msg or "").lower()
