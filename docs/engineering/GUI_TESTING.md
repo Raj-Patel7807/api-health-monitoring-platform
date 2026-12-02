@@ -23,7 +23,7 @@ GUI testing is split into two complementary layers:
 
 ## 2. Playwright E2E Coverage (`frontend/e2e/`)
 
-Total: **14 test cases × 3 browsers = 42 E2E tests**.
+Total: **16 test cases × 3 browsers = 48 E2E tests**.
 
 | Spec File | Covered Flows & Assertions |
 | :--- | :--- |
@@ -35,6 +35,7 @@ Total: **14 test cases × 3 browsers = 42 E2E tests**.
 | [`session.spec.ts`](../../frontend/e2e/session.spec.ts) | • Persistent browser context session renewal via `/api/v1/auth/refresh`.<br>• Authenticated redirects from `/`, `/login`, and `/signup` to `/dashboard`.<br>• Multi-tab explicit logout (`Log out` button) invalidating both tabs back to `/login` and blocking `/dashboard`. |
 | [`full-journey.spec.ts`](../../frontend/e2e/full-journey.spec.ts) | • **Notification Channels CRUD** (`/channels`, `/channels/new`, `/channels/:id/edit`): empty state, creating a Slack channel, editing its name, and deleting it with confirmation dialog.<br>• **Incidents & AI Diagnosis** (`/incidents`, `/incidents/:id`): status filtering (`open` / `resolved`), incident detail view, re-running AI Incident Diagnosis (`POST /api/v1/incidents/:id/ai-analysis`), and verifying Alert Deliveries.<br>• **Profile & Password** (`/profile`): account overview, updating full name, password mismatch validation alert, and successful password change.<br>• **Authenticated 404**: unknown route rendering the 404 page and navigating back to `/dashboard`. |
 | [`gui-edge-cases.spec.ts`](../../frontend/e2e/gui-edge-cases.spec.ts) | • **Mobile Workspace & Drawer** (`375×812`): verifies zero horizontal overflow on `/dashboard`, `/monitors`, `/incidents`, `/channels`, and `/profile`, plus opening and navigating via the `Workspace` drawer.<br>• **Keyboard Navigation**: skip link (`Skip to workspace content`) focus transfer and `Escape` dismissal of confirmation dialogs.<br>• **Error & Retry Recovery**: `500` server error on `/api/v1/monitors` rendering `role="alert"` and recovering when clicking `Try again`. |
+| [`password-recovery-and-checks.spec.ts`](../../frontend/e2e/password-recovery-and-checks.spec.ts) | • **Password Recovery** (`/login` → `/forgot-password` → `/reset-password#token=...`): requesting a reset link, missing-token guard, password mismatch validation, and completing password reset.<br>• **Recent Checks Controls** (`/monitors/:id`): switching `Recent check sample` (`Last 5 checks`) and clicking `Refresh latest check`. |
 
 ---
 
