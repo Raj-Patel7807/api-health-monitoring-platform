@@ -16,15 +16,13 @@ import { z } from "zod";
 // Enumerations
 // ---------------------------------------------------------------------------
 
-export const CHANNEL_TYPES = ["slack", "discord", "email", "webhook"] as const;
+export const CHANNEL_TYPES = ["slack", "email"] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
 /** Human-readable labels for channel types */
 export const CHANNEL_TYPE_LABELS: Record<ChannelType, string> = {
     slack: "Slack",
-    discord: "Discord",
     email: "Email",
-    webhook: "Webhook",
 };
 
 // ---------------------------------------------------------------------------
@@ -91,20 +89,10 @@ export const SECRET_META: Record<ChannelType, SecretFieldMeta> = {
         placeholder: "https://hooks.slack.com/services/…",
         hint: "Must start with https://hooks.slack.com/",
     },
-    discord: {
-        label: "Discord Webhook URL",
-        placeholder: "https://discord.com/api/webhooks/…",
-        hint: "Must start with https://discord.com/api/webhooks/",
-    },
     email: {
         label: "Recipient Email",
         placeholder: "alerts@example.com",
         hint: "Must be a valid email address.",
-    },
-    webhook: {
-        label: "Webhook URL",
-        placeholder: "https://your-service.example.com/hook",
-        hint: "Must use https:// and must not target localhost or private networks.",
     },
 };
 
@@ -116,36 +104,10 @@ function slackSecret(val: string): boolean {
     return val.startsWith("https://hooks.slack.com/");
 }
 
-function discordSecret(val: string): boolean {
-    return val.startsWith("https://discord.com/api/webhooks/");
-}
-
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function emailSecret(val: string): boolean {
     return EMAIL_RE.test(val);
-}
-
-const PRIVATE_HOSTS = [
-    "localhost",
-    "127.",
-    "10.",
-    "192.168.",
-    "0.",
-    "169.254.",
-    "::1",
-];
-
-function isPrivateWebhook(val: string): boolean {
-    try {
-        const url = new URL(val);
-        const host = url.hostname.toLowerCase();
-        return PRIVATE_HOSTS.some(
-            (pfx) => host === pfx || host.startsWith(pfx),
-        );
-    } catch {
-        return false;
-    }
 }
 
 /**
@@ -163,21 +125,7 @@ export function validateSecret(
             ? null
             : "Must start with https://hooks.slack.com/";
     }
-    if (type === "discord") {
-        return discordSecret(v)
-            ? null
-            : "Must start with https://discord.com/api/webhooks/";
-    }
-    if (type === "email") {
-        return emailSecret(v) ? null : "Must be a valid email address.";
-    }
-    if (type === "webhook") {
-        if (!v.startsWith("https://")) return "Must use https://";
-        if (isPrivateWebhook(v))
-            return "Must not target localhost or private networks.";
-        return null;
-    }
-    return null;
+    return emailSecret(v) ? null : "Must be a valid email address.";
 }
 
 // ---------------------------------------------------------------------------

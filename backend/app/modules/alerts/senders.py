@@ -1,9 +1,8 @@
-"""Alert senders for US-11 (B5): Slack, Discord, SMTP and generic HTTPS webhooks.
+"""Alert senders for US-11 (B5): Slack and Gmail API email.
 
 Security rules (enforced here):
 - The secret is decrypted ONLY inside the send function (never before, never stored).
 - Secrets and URLs are never logged or stored in error_message.
-- A 5-second httpx timeout is used for all outbound calls.
 """
 
 from __future__ import annotations
@@ -116,58 +115,17 @@ class SlackSender(AlertSender):
             webhook_url = ""  # noqa: F841  # type: ignore[assignment]
 
 
-class DiscordSender(AlertSender):
-    """Posts to a Discord webhook URL stored (encrypted) in channel.secret_ref."""
-
-    def send(self, channel: object, message: AlertMessage) -> None:  # type: ignore[override]
-        import httpx
-
-        from app.core.crypto import decrypt
-
-        webhook_url: str = decrypt(channel.secret_ref)  # type: ignore[attr-defined]
-        text = _format_message(
-            monitor_name=message.monitor_name,
-            monitor_url=message.monitor_url,
-            event_type=message.event_type,
-            checked_at=message.checked_at,
-            failure_reason=message.failure_reason,
-            ai_diagnosis=message.ai_diagnosis,
-        )
-        try:
-            with httpx.Client(timeout=5.0) as client:
-                response = client.post(webhook_url, json={"content": text})
-                response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            safe_msg = _sanitize_error(
-                f"Discord webhook returned HTTP {exc.response.status_code}", webhook_url
-            )
-            raise AlertSendError(safe_msg) from None
-        except httpx.RequestError as exc:
-            safe_msg = _sanitize_error(
-                f"Discord webhook request error: {type(exc).__name__}", webhook_url
-            )
-            raise AlertSendError(safe_msg) from None
-        finally:
-            webhook_url = ""  # noqa: F841  # type: ignore[assignment]
-
-
 class EmailSender(AlertSender):
     def send(self, channel: object, message: AlertMessage) -> None:
         from app.core.crypto import decrypt
-        from app.services.email_sender import send_email
+        from app.services.email_sender import EmailDeliveryError, send_email
 
         recipient = decrypt(channel.secret_ref)  # type: ignore[attr-defined]
         subject = f"[{message.event_type.upper()}] {message.monitor_name}"
-        send_email(recipient, " ".join(subject.splitlines()), _format_message(**vars(message)))
-
-
-class WebhookSender(AlertSender):
-    def send(self, channel: object, message: AlertMessage) -> None:
-        from app.core.crypto import decrypt
-        from app.services.webhook_sender import send_webhook
-
-        url = decrypt(channel.secret_ref)  # type: ignore[attr-defined]
-        send_webhook(url, {**vars(message), "checked_at": message.checked_at.isoformat()})
+        try:
+            send_email(recipient, " ".join(subject.splitlines()), _format_message(**vars(message)))
+        except EmailDeliveryError as exc:
+            raise AlertSendError(str(exc)) from None
 
 
 def get_sender(channel_type: str) -> AlertSender:
@@ -181,8 +139,6 @@ def get_sender(channel_type: str) -> AlertSender:
     """
     _registry: dict[str, AlertSender] = {
         "slack": SlackSender(),
-        "discord": DiscordSender(),
-        "webhook": WebhookSender(),
         "email": EmailSender(),
     }
     sender = _registry.get(channel_type)
