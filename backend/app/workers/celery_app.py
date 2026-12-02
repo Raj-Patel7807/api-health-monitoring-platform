@@ -1,13 +1,13 @@
-from celery import Celery
+from celery import Celery  # type: ignore[attr-defined]
 
 from app.core.config import get_settings
 
-settings = get_settings()
+redis_url = get_settings().celery_redis_url
 
 celery_app = Celery(
     "api_health_monitor",
-    broker=settings.redis_url,
-    backend=settings.redis_url,
+    broker=redis_url,
+    backend=redis_url,
     include=["app.workers.tasks", "app.workers.signals"],
 )
 
@@ -16,19 +16,19 @@ celery_app.conf.task_default_queue = "maintenance"
 celery_app.conf.task_routes = {
     "app.workers.tasks.run_health_check": {"queue": "monitoring"},
     "app.workers.tasks.dispatch_notification": {"queue": "notifications"},
+    "app.workers.tasks.send_alert_task": {"queue": "notifications"},
+    "app.workers.tasks.send_verification_email": {"queue": "notifications"},
+    "app.workers.tasks.send_password_reset_email": {"queue": "notifications"},
     "app.workers.tasks.analyze_incident": {"queue": "ai"},
     "app.workers.tasks.schedule_due_monitors": {"queue": "maintenance"},
+    "app.workers.tasks.ensure_next_month_partition": {"queue": "maintenance"},
 }
 
 # Worker resilience, crash safety, and acknowledgment
-# task_acks_late ensures tasks are acknowledged only after completion
 celery_app.conf.task_acks_late = True
-# task_reject_on_worker_lost ensures that if a worker process crashes or is killed,
-# the task is rejected back to the broker and requeued rather than lost
 celery_app.conf.task_reject_on_worker_lost = True
-# worker_prefetch_multiplier=1 prevents a worker from hoarding tasks
-# that could be delayed if the worker crashes
 celery_app.conf.worker_prefetch_multiplier = 1
+celery_app.conf.worker_concurrency = 2
 
 # Observability and result backend configuration
 celery_app.conf.task_track_started = True
@@ -42,10 +42,19 @@ celery_app.conf.accept_content = ["json"]
 celery_app.conf.timezone = "UTC"
 celery_app.conf.enable_utc = True
 
-# Continuous beat schedule for monitoring loop
+# Celery Beat schedule
+SCHEDULER_POLL_SECONDS = 10
 celery_app.conf.beat_schedule = {
     "schedule-due-monitors-every-10s": {
         "task": "app.workers.tasks.schedule_due_monitors",
-        "schedule": 10.0,
+        "schedule": SCHEDULER_POLL_SECONDS,
+    },
+    "recover-pending-alerts": {
+        "task": "app.workers.tasks.recover_alert_deliveries",
+        "schedule": 30.0,
+    },
+    "ensure-next-month-partition-daily": {
+        "task": "app.workers.tasks.ensure_next_month_partition",
+        "schedule": 86400.0,
     },
 }

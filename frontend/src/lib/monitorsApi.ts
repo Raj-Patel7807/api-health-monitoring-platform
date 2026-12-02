@@ -1,7 +1,12 @@
-import { clearTokens, getAccessToken } from "./auth";
-import { refreshAccessToken } from "./authApi";
+import { apiBase } from "./apiBase";
+import { withRequestReference } from "./requestReference";
+import { authenticatedFetch } from "./authenticatedFetch";
 import type {
+    CheckResultListResponse,
+    CheckResultsParams,
+    MarkdownExtractResponse,
     Monitor,
+    MonitorBatchCreateResponse,
     MonitorField,
     MonitorListResponse,
     MonitorPayload,
@@ -124,71 +129,22 @@ async function buildApiError(response: Response): Promise<ApiError> {
     } catch {
         data = null;
     }
-    return parseErrorResponse(response.status, data);
-}
-
-async function sendRequest(
-    url: string,
-    init?: RequestInit,
-    token?: string | null,
-): Promise<Response> {
-    const headers = new Headers(init?.headers);
-    if (token) {
-        headers.set("Authorization", `Bearer ${token}`);
-    }
-    if (init?.body && !headers.has("Content-Type")) {
-        headers.set("Content-Type", "application/json");
-    }
-
-    return fetch(url, {
-        ...init,
-        headers,
-    });
+    return withRequestReference(
+        parseErrorResponse(response.status, data),
+        response,
+    );
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const apiBase =
-        (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
-        "http://localhost:8000";
     const url = `${apiBase}/api/v1${path}`;
-    const token = getAccessToken();
-
     let response: Response;
     try {
-        response = await sendRequest(url, init, token);
+        response = await authenticatedFetch(url, init);
     } catch {
         throw new ApiError(
             "Could not reach the server. Check your connection and try again.",
             0,
-            null,
-            {},
         );
-    }
-
-    if (response.status === 401) {
-        let refreshed = false;
-        try {
-            refreshed = await refreshAccessToken();
-        } catch {
-            refreshed = false;
-        }
-
-        if (refreshed) {
-            const newToken = getAccessToken();
-            try {
-                response = await sendRequest(url, init, newToken);
-            } catch {
-                throw new ApiError(
-                    "Could not reach the server. Check your connection and try again.",
-                    0,
-                    null,
-                    {},
-                );
-            }
-        } else {
-            clearTokens();
-            throw await buildApiError(response);
-        }
     }
 
     if (!response.ok) {
@@ -248,5 +204,60 @@ export async function updateMonitor(
 export async function deleteMonitor(id: string): Promise<void> {
     return request<void>(`/monitors/${encodeURIComponent(id)}`, {
         method: "DELETE",
+    });
+}
+
+/**
+ * Fetches paginated health-check results for a monitor.
+ * Supports optional time-range (`from`/`to` ISO 8601) and status filter.
+ * The API returns 422 if the requested range exceeds 31 days.
+ */
+export async function getMonitorResults(
+    monitorId: string,
+    params: CheckResultsParams = {},
+    signal?: AbortSignal,
+): Promise<CheckResultListResponse> {
+    const qs = new URLSearchParams();
+    qs.set("page", String(params.page ?? 1));
+    qs.set("page_size", String(params.page_size ?? 20));
+
+    const startTime = params.start_time ?? params.from;
+    const endTime = params.end_time ?? params.to;
+
+    if (startTime) {
+        qs.set("start_time", startTime);
+        qs.set("from", startTime);
+    }
+    if (endTime) {
+        qs.set("end_time", endTime);
+        qs.set("to", endTime);
+    }
+    if (params.status) qs.set("status", params.status);
+
+    return request<CheckResultListResponse>(
+        `/monitors/${encodeURIComponent(monitorId)}/results?${qs.toString()}`,
+        { method: "GET", signal },
+    );
+}
+
+export async function extractMonitorsFromMarkdown(
+    markdownContent: string,
+    baseUrl?: string,
+): Promise<MarkdownExtractResponse> {
+    return request<MarkdownExtractResponse>("/monitors/ai-extract", {
+        method: "POST",
+        body: JSON.stringify({
+            markdown_content: markdownContent,
+            base_url: baseUrl?.trim() ? baseUrl.trim() : null,
+        }),
+    });
+}
+
+export async function createMonitorsBatch(
+    monitors: MonitorPayload[],
+): Promise<MonitorBatchCreateResponse> {
+    return request<MonitorBatchCreateResponse>("/monitors/batch", {
+        method: "POST",
+        body: JSON.stringify({ monitors }),
     });
 }

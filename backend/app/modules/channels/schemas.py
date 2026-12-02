@@ -2,16 +2,14 @@
 
 Secret validation rules per API.md:
   slack   — must start with https://hooks.slack.com/
-  discord — must start with https://discord.com/api/webhooks/
-  webhook — https:// only; localhost and private IP ranges rejected (SSRF guard)
   email   — valid email address
 
 The raw secret is write-only and is never returned in any response.
 """
 
+import json
 import re
 from datetime import datetime
-from ipaddress import AddressValueError, IPv4Address, IPv6Address
 from typing import Any
 from urllib.parse import urlparse
 from uuid import UUID
@@ -27,40 +25,6 @@ from app.modules.channels.models import ChannelType
 
 _EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
-# RFC 1918 / loopback private ranges for SSRF guard (webhook type).
-_PRIVATE_PREFIXES = (
-    "10.",
-    "192.168.",
-    "127.",
-    "0.",
-    "169.254.",
-    "::1",
-    "fc",
-    "fd",
-)
-
-
-def _is_private_host(host: str) -> bool:
-    """Return True for localhost, loopback, and RFC-1918 addresses."""
-    lower = host.lower().split(":")[0]  # strip port if present
-    if lower in ("localhost", "::1"):
-        return True
-    for pfx in _PRIVATE_PREFIXES:
-        if lower.startswith(pfx):
-            return True
-    # Numeric IP check
-    try:
-        addr = IPv4Address(lower)
-        return addr.is_private or addr.is_loopback or addr.is_link_local
-    except AddressValueError:
-        pass
-    try:
-        addr6 = IPv6Address(lower)
-        return addr6.is_private or addr6.is_loopback or addr6.is_link_local
-    except AddressValueError:
-        pass
-    return False
-
 
 def _validate_secret(channel_type: ChannelType, secret: str) -> str:
     """Validate secret_value according to channel type rules from API.md."""
@@ -73,30 +37,6 @@ def _validate_secret(channel_type: ChannelType, secret: str) -> str:
             raise PydanticCustomError(
                 "value_error",
                 "Slack webhook URL must start with https://hooks.slack.com/",
-            )
-
-    elif channel_type == ChannelType.discord:
-        if not s.startswith("https://discord.com/api/webhooks/"):
-            raise PydanticCustomError(
-                "value_error",
-                "Discord webhook URL must start with https://discord.com/api/webhooks/",
-            )
-
-    elif channel_type == ChannelType.webhook:
-        parsed = urlparse(s)
-        if parsed.scheme != "https":
-            raise PydanticCustomError(
-                "value_error",
-                "Webhook URL must use https://",
-            )
-        if not parsed.netloc:
-            raise PydanticCustomError("value_error", "Webhook URL must have a valid host.")
-        host = parsed.hostname or ""
-        if _is_private_host(host):
-            # SSRF guard: reject private / loopback targets.
-            raise PydanticCustomError(
-                "value_error",
-                "Webhook URL must not target localhost or private IP ranges.",
             )
 
     elif channel_type == ChannelType.email:
@@ -114,19 +54,19 @@ def _make_display_hint(channel_type: ChannelType, secret: str) -> str:
     """
     s = secret.strip()
 
-    if channel_type in (ChannelType.slack, ChannelType.discord, ChannelType.webhook):
+    if channel_type == ChannelType.slack:
         # Show host + first few path chars + "…" + last 3 chars of path
         parsed = urlparse(s)
         path = parsed.path or ""
         suffix = path[-3:] if len(path) >= 3 else path
         return f"{parsed.netloc}/…/{suffix}"
 
-    elif channel_type == ChannelType.email:
+    if channel_type == ChannelType.email:  # noqa: SIM102
         # Show only first char + domain: "r…@example.com"
         local, _, domain = s.partition("@")
         return f"{local[0]}…@{domain}" if local else f"…@{domain}"
 
-    return "…"
+    return "…"  # type: ignore[unreachable]
 
 
 # ---------------------------------------------------------------------------
@@ -183,14 +123,29 @@ class ChannelResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    type: str
+    type: ChannelType
     name: str
     monitor_id: UUID | None
     is_enabled: bool
     secret_display_hint: str | None
-    configuration: Any
+    configuration: dict[str, Any]
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("configuration", mode="before")
+    @classmethod
+    def parse_configuration(cls, v: Any) -> dict[str, Any]:
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+                if isinstance(parsed, dict):
+                    return parsed
+                return {}
+            except Exception:
+                return {}
+        if isinstance(v, dict):
+            return v
+        return {}
 
 
 class ChannelListResponse(BaseModel):

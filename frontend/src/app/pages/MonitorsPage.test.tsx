@@ -1,3 +1,4 @@
+import { mockAdminProfile } from "../../test/mockAdminProfile";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -20,10 +21,12 @@ function renderApp(initialEntry = "/monitors") {
 
 describe("MonitorsPage", () => {
     beforeEach(() => {
+        mockAdminProfile();
         localStorage.setItem("access_token", "test-token");
     });
 
     afterEach(() => {
+        vi.restoreAllMocks();
         vi.unstubAllGlobals();
         localStorage.clear();
     });
@@ -65,8 +68,9 @@ describe("MonitorsPage", () => {
         renderApp();
 
         // Loading state initially visible
-        expect(screen.getByRole("status")).toBeInTheDocument();
-        expect(screen.getByText("Loading monitors...")).toBeInTheDocument();
+        expect(
+            await screen.findByRole("status", { name: "Loading monitors…" }),
+        ).toBeInTheDocument();
 
         // Resolve API call
         resolveFetch!(
@@ -277,5 +281,59 @@ describe("MonitorsPage", () => {
 
         const editLink = screen.getByRole("link", { name: "Edit Billing API" });
         expect(editLink).toHaveAttribute("href", "/monitors/mon-abc/edit");
+    });
+    it("rolls back a failed pause, then supports pause and undo against the server", async () => {
+        const monitor = {
+            id: "checkout",
+            name: "Checkout",
+            url: "https://example.com/health",
+            method: "GET",
+            enabled: true,
+            check_interval_seconds: 60,
+            expected_status_code: 200,
+        };
+        let rejectNext = true;
+        const edits: boolean[] = [];
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (_url: string, init?: RequestInit) => {
+                if (init?.method === "PATCH") {
+                    const { enabled } = JSON.parse(String(init.body));
+                    edits.push(enabled);
+                    if (rejectNext) {
+                        rejectNext = false;
+                        return Response.json(
+                            { detail: "Update interrupted" },
+                            { status: 503 },
+                        );
+                    }
+                    monitor.enabled = enabled;
+                    return Response.json(monitor);
+                }
+                return Response.json({
+                    items: [monitor],
+                    total: 1,
+                    page: 1,
+                    page_size: 20,
+                });
+            }),
+        );
+        renderApp();
+        fireEvent.click(
+            await screen.findByRole("button", { name: "Pause Checkout" }),
+        );
+        expect(await screen.findByText("Update interrupted")).toBeVisible();
+        fireEvent.click(
+            await screen.findByRole("button", { name: "Pause Checkout" }),
+        );
+        expect(await screen.findByText("Checkout paused.")).toBeVisible();
+        expect(
+            screen.getByRole("button", { name: "Resume Checkout" }),
+        ).toBeEnabled();
+        fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+        expect(
+            await screen.findByRole("button", { name: "Pause Checkout" }),
+        ).toBeVisible();
+        expect(edits).toEqual([false, false, true]);
     });
 });

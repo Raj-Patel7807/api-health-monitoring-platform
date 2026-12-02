@@ -1,3 +1,4 @@
+import { ActionButton } from "../components/ActionButton";
 /**
  * ChannelFormPage — add / edit notification channel (US-03).
  *
@@ -9,9 +10,9 @@
  * other errors appear as a toast (acceptance criterion).
  */
 
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
     CHANNEL_TYPES,
@@ -21,6 +22,7 @@ import {
     validateChannelForm,
     toCreatePayload,
     toUpdatePayload,
+    type Channel,
     type ChannelFormValues,
     type ChannelField,
 } from "../../lib/channels";
@@ -30,7 +32,8 @@ import {
     listChannels,
     ApiError,
 } from "../../lib/channelsApi";
-import { listMonitors } from "../../lib/monitorsApi";
+import { listMonitorInventory } from "../../lib/dashboardApi";
+import { ErrorNotice, LoadingRows } from "../components/PageFeedback";
 import { ToastContainer } from "../components/Toast";
 import { useToast } from "../components/useToast";
 import "./monitors.css";
@@ -38,63 +41,69 @@ import "./channels.css";
 
 export function ChannelFormPage() {
     const { channelId } = useParams<{ channelId?: string }>();
-    const isEditMode = Boolean(channelId);
+    const channels = useQuery({
+        queryKey: ["channels"],
+        queryFn: () => listChannels(),
+        enabled: Boolean(channelId),
+    });
+    const channel = channels.data?.items.find((item) => item.id === channelId);
+    if (channelId && !channel) {
+        return (
+            <main className="monitors-page monitors-page--form">
+                <Link to="/channels" className="monitors-back-link">
+                    Back to channels
+                </Link>
+                <div className="monitors-card monitors-card--form">
+                    <h1>Edit channel</h1>
+                    {channels.isPending ? (
+                        <LoadingRows label="Loading channel…" rows={3} />
+                    ) : channels.isError ? (
+                        <ErrorNotice
+                            title="Could not load channel"
+                            error={channels.error}
+                            onRetry={() => void channels.refetch()}
+                        />
+                    ) : (
+                        <div className="monitors-state-box">
+                            <h2>Channel not found</h2>
+                            <p>This channel may have been deleted.</p>
+                        </div>
+                    )}
+                </div>
+            </main>
+        );
+    }
+    return <ChannelEditor key={channelId ?? "new"} channel={channel} />;
+}
+
+function ChannelEditor({ channel }: { channel?: Channel }) {
+    const isEditMode = Boolean(channel);
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { toasts, addToast, dismissToast } = useToast();
-
-    // Load existing channel data for edit mode
-    const { data: channelData, isLoading: channelLoading } = useQuery({
-        queryKey: ["channels"],
-        queryFn: () => listChannels(),
-        enabled: isEditMode,
+    const monitorInventory = useQuery({
+        queryKey: ["monitors", "inventory"],
+        queryFn: listMonitorInventory,
+        enabled: !channel || Boolean(channel.monitor_id),
     });
-
-    const existingChannel = channelId
-        ? (channelData?.items ?? []).find((c) => c.id === channelId)
-        : undefined;
-
-    // Load monitors for the scope selector
-    const { data: monitorsData } = useQuery({
-        queryKey: ["monitors", { page: 1 }],
-        queryFn: () => listMonitors(1, 100),
-    });
-    const monitors = monitorsData?.items ?? [];
-
-    const [values, setValues] =
-        useState<ChannelFormValues>(DEFAULT_FORM_VALUES);
+    const monitors = monitorInventory.data ?? [];
+    const [initial] = useState<ChannelFormValues>(() =>
+        channel
+            ? {
+                  type: channel.type,
+                  name: channel.name,
+                  scope: channel.monitor_id ?? "team",
+                  secret_value: "",
+              }
+            : DEFAULT_FORM_VALUES,
+    );
+    const [values, setValues] = useState(initial);
     const [fieldErrors, setFieldErrors] = useState<
         Partial<Record<ChannelField, string>>
     >({});
-    const [formError, setFormError] = useState<string | null>(null);
-
-    // Populate form when edit data arrives
-    useEffect(() => {
-        if (existingChannel) {
-            setValues({
-                type: existingChannel.type,
-                name: existingChannel.name,
-                scope: existingChannel.monitor_id ?? "team",
-                secret_value: "", // always cleared on edit
-            });
-        }
-    }, [existingChannel]);
-
-    const createMutation = useMutation({
-        mutationFn: (v: ChannelFormValues) => createChannel(toCreatePayload(v)),
-    });
-
-    const updateMutation = useMutation({
-        mutationFn: ({
-            id,
-            initial,
-            current,
-        }: {
-            id: string;
-            initial: ChannelFormValues;
-            current: ChannelFormValues;
-        }) => updateChannel(id, toUpdatePayload(current, initial)),
-    });
+    const saving = useRef(false);
+    const [isSubmitting, setSubmitting] = useState(false);
+    const [saveFailed, setSaveFailed] = useState(false);
 
     function handleChange(field: ChannelField, value: string) {
         setValues((prev) => ({ ...prev, [field]: value }));
@@ -109,36 +118,32 @@ export function ChannelFormPage() {
 
     async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
         e.preventDefault();
-        setFormError(null);
-
+        if (saving.current) return;
+        setSaveFailed(false);
         const errors = validateChannelForm(values, isEditMode);
-        if (Object.keys(errors).length > 0) {
-            setFieldErrors(errors);
-            return;
-        }
+        setFieldErrors(errors);
+        if (Object.keys(errors).length > 0) return;
 
+        saving.current = true;
+        setSubmitting(true);
         try {
-            if (isEditMode && channelId && existingChannel) {
-                const initial: ChannelFormValues = {
-                    type: existingChannel.type,
-                    name: existingChannel.name,
-                    scope: existingChannel.monitor_id ?? "team",
-                    secret_value: "",
-                };
-                await updateMutation.mutateAsync({
-                    id: channelId,
-                    initial,
-                    current: values,
-                });
-                await queryClient.invalidateQueries({ queryKey: ["channels"] });
-                addToast("Channel updated.", "success");
-                navigate("/channels");
-            } else {
-                await createMutation.mutateAsync(values);
-                await queryClient.invalidateQueries({ queryKey: ["channels"] });
-                navigate("/channels");
-            }
+            // Submit sensitive values directly to avoid retaining them in a mutation cache.
+            if (channel)
+                await updateChannel(
+                    channel.id,
+                    toUpdatePayload(values, initial),
+                );
+            else await createChannel(toCreatePayload(values));
+            await queryClient.invalidateQueries({ queryKey: ["channels"] });
+            navigate("/channels", {
+                state: {
+                    saveNotice: channel
+                        ? "Channel changes saved."
+                        : "Channel added.",
+                },
+            });
         } catch (err) {
+            setSaveFailed(true);
             if (err instanceof ApiError) {
                 if (err.status === 401) {
                     navigate("/login", { replace: true });
@@ -155,9 +160,10 @@ export function ChannelFormPage() {
                             k === "secret_value" ||
                             k === "name" ||
                             k === "type" ||
-                            k === "scope"
+                            k === "scope" ||
+                            k === "monitor_id"
                         ) {
-                            mapped[k as ChannelField] = v;
+                            mapped[k === "monitor_id" ? "scope" : k] = v;
                         }
                     }
                     if (Object.keys(mapped).length > 0) {
@@ -173,58 +179,12 @@ export function ChannelFormPage() {
         } finally {
             // Acceptance criterion: secret field is cleared after a successful or failed submit
             setValues((prev) => ({ ...prev, secret_value: "" }));
+            saving.current = false;
+            setSubmitting(false);
         }
     }
 
-    const isSubmitting = createMutation.isPending || updateMutation.isPending;
     const meta = SECRET_META[values.type];
-
-    if (isEditMode && channelLoading) {
-        return (
-            <main className="monitors-page monitors-page--form">
-                <Link to="/channels" className="monitors-back-link">
-                    Back to channels
-                </Link>
-                <div className="monitors-card monitors-card--form">
-                    <h1>Edit channel</h1>
-                    <div
-                        role="status"
-                        className="monitors-state-box"
-                        aria-live="polite"
-                    >
-                        <span className="spinner" aria-hidden="true" />
-                        <p>Loading channel...</p>
-                    </div>
-                </div>
-            </main>
-        );
-    }
-
-    if (isEditMode && !channelLoading && !existingChannel) {
-        return (
-            <main className="monitors-page monitors-page--form">
-                <Link to="/channels" className="monitors-back-link">
-                    Back to channels
-                </Link>
-                <div className="monitors-card monitors-card--form">
-                    <h1>Edit channel</h1>
-                    <div className="monitors-state-box">
-                        <h2>Channel not found.</h2>
-                        <p>
-                            The channel you are looking for does not exist or
-                            was deleted.
-                        </p>
-                        <Link
-                            to="/channels"
-                            className="monitors-button monitors-button--secondary"
-                        >
-                            Back to channels
-                        </Link>
-                    </div>
-                </div>
-            </main>
-        );
-    }
 
     return (
         <>
@@ -234,12 +194,6 @@ export function ChannelFormPage() {
                 </Link>
                 <div className="monitors-card monitors-card--form">
                     <h1>{isEditMode ? "Edit channel" : "Add channel"}</h1>
-
-                    {formError && (
-                        <div role="alert" className="form-error-banner">
-                            {formError}
-                        </div>
-                    )}
 
                     <form
                         onSubmit={(e) => void handleSubmit(e)}
@@ -360,6 +314,16 @@ export function ChannelFormPage() {
                                 }
                             >
                                 <option value="team">Team-wide</option>
+                                {isEditMode &&
+                                    values.scope !== "team" &&
+                                    !monitors.some(
+                                        (monitor) =>
+                                            monitor.id === values.scope,
+                                    ) && (
+                                        <option value={values.scope}>
+                                            Assigned monitor
+                                        </option>
+                                    )}
                                 {monitors.map((m) => (
                                     <option key={m.id} value={m.id}>
                                         {m.name}
@@ -369,6 +333,25 @@ export function ChannelFormPage() {
                             {isEditMode && (
                                 <p className="form-field-hint">
                                     Scope cannot be changed after creation.
+                                </p>
+                            )}
+                            {!isEditMode && monitorInventory.isPending && (
+                                <p className="form-field-hint" role="status">
+                                    Loading monitors…
+                                </p>
+                            )}
+                            {!isEditMode && monitorInventory.isError && (
+                                <p className="form-field-hint">
+                                    Monitor scopes are unavailable.{" "}
+                                    <button
+                                        className="link-button"
+                                        type="button"
+                                        onClick={() =>
+                                            void monitorInventory.refetch()
+                                        }
+                                    >
+                                        Retry
+                                    </button>
                                 </p>
                             )}
                             {fieldErrors.scope && (
@@ -391,17 +374,12 @@ export function ChannelFormPage() {
                                 {meta.label}
                             </label>
 
-                            {isEditMode &&
-                                existingChannel?.secret_display_hint && (
-                                    <p className="channel-secret-hint">
-                                        Current:{" "}
-                                        <code>
-                                            {
-                                                existingChannel.secret_display_hint
-                                            }
-                                        </code>
-                                    </p>
-                                )}
+                            {isEditMode && channel?.secret_display_hint && (
+                                <p className="channel-secret-hint">
+                                    Current:{" "}
+                                    <code>{channel.secret_display_hint}</code>
+                                </p>
+                            )}
 
                             <input
                                 id="channel-secret"
@@ -455,19 +433,20 @@ export function ChannelFormPage() {
                             >
                                 Cancel
                             </Link>
-                            <button
+                            <ActionButton
                                 type="submit"
                                 className="monitors-button monitors-button--primary"
-                                disabled={isSubmitting}
+                                pending={isSubmitting}
+                                pendingLabel={
+                                    isEditMode ? "Saving…" : "Adding…"
+                                }
+                                failed={
+                                    saveFailed ||
+                                    Object.keys(fieldErrors).length > 0
+                                }
                             >
-                                {isSubmitting
-                                    ? isEditMode
-                                        ? "Saving…"
-                                        : "Adding…"
-                                    : isEditMode
-                                      ? "Save changes"
-                                      : "Add channel"}
-                            </button>
+                                {isEditMode ? "Save changes" : "Add channel"}
+                            </ActionButton>
                         </div>
                     </form>
                 </div>

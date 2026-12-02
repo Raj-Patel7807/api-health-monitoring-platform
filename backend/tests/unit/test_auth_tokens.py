@@ -8,8 +8,10 @@ from fastapi import HTTPException
 
 from app.auth.tokens import (
     create_access_token,
+    create_email_verification_token,
     create_refresh_token,
     decode_access_token,
+    decode_email_verification_token,
     decode_refresh_token,
 )
 
@@ -101,3 +103,59 @@ def test_garbage_string_raises_401() -> None:
     with pytest.raises(HTTPException) as exc_info:
         decode_access_token("not.a.jwt")
     assert exc_info.value.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# Email verification token
+# ---------------------------------------------------------------------------
+
+
+def test_email_verification_token_round_trip() -> None:
+    token = create_email_verification_token("user-verification-1", "user@example.com")
+    payload = decode_email_verification_token(token)
+    assert payload["sub"] == "user-verification-1"
+    assert payload["email"] == "user@example.com"
+    assert payload["type"] == "email_verification"
+
+
+def test_email_verification_token_cannot_be_used_as_access_or_refresh() -> None:
+    token = create_email_verification_token("user-verification-1", "user@example.com")
+    with pytest.raises(HTTPException) as exc1:
+        decode_access_token(token)
+    assert exc1.value.status_code == 401
+
+    with pytest.raises(HTTPException) as exc2:
+        decode_refresh_token(token)
+    assert exc2.value.status_code == 401
+
+
+def test_only_unexpired_reset_tokens_can_be_used_for_recovery(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    import app.auth.tokens as tokens
+
+    issued = datetime.now(UTC) - timedelta(hours=1)
+    with monkeypatch.context() as clock:
+        clock.setattr(tokens, "_now_utc", lambda: issued)
+        expired = tokens.create_password_reset_token("user-id", "account@example.com", 2)
+    with pytest.raises(HTTPException):
+        tokens.decode_password_reset_token(expired)
+    token = tokens.create_password_reset_token("user-id", "account@example.com", 2)
+    assert tokens.decode_password_reset_token(token)["pwdv"] == 2
+    with pytest.raises(HTTPException):
+        tokens.decode_access_token(token)
+
+
+def test_password_reset_token_expires_at_thirty_minutes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime
+
+    import app.auth.tokens as tokens
+
+    assert tokens.PASSWORD_RESET_MINUTES == 30
+    base = datetime.now(UTC).replace(microsecond=0)
+    with monkeypatch.context() as clock:
+        clock.setattr(tokens, "_now_utc", lambda: base)
+        token = tokens.create_password_reset_token("user-id", "account@example.com", 1)
+
+    payload = tokens.decode_password_reset_token(token)
+    assert payload["exp"] - payload["iat"] == 30 * 60

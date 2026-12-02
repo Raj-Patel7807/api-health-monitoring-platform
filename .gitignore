@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+/aiven-certs/
+.vercel/
 tmp/
 
 # Python
@@ -18,12 +20,14 @@ htmlcov/
 # Node and frontend build output
 node_modules/
 dist/
+coverage/
 playwright-report/
 test-results/
 
 # Logs and local data
 *.log
 *.sqlite3
+celerybeat-schedule*
 
 # Editors and operating systems
 .idea/
@@ -31,3 +35,9 @@ test-results/
 !.vscode/extensions.json
 .DS_Store
 Thumbs.db
+
+# Python package build metadata
+*.egg-info/
+
+# Local frontend performance reports
+frontend/.lighthouseci/

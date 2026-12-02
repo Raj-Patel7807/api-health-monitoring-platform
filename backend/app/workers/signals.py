@@ -1,16 +1,35 @@
 """Celery signal handlers for task lifecycle, failure recording, and retry logging."""
 
+from __future__ import annotations
+
 import logging
 from typing import Any
 
-from celery.signals import task_failure, task_retry
+from celery.signals import task_failure, task_retry, worker_init
 
+from app.core.config import get_settings
+from app.core.logging import configure_logging
 from app.workers.failure import record_failed_task
 
 logger = logging.getLogger(__name__)
 
 
-@task_failure.connect
+@worker_init.connect  # type: ignore[misc]
+def on_worker_init(**kwargs: Any) -> None:
+    """Register B5 alert hooks when the Celery worker process starts.
+
+    The FastAPI lifespan registers the same hooks for the API process, but the
+    Celery worker is a separate process with its own empty callback lists.
+    Both processes must call register_b5_hooks() independently.
+    """
+    from app.modules.alerts.hooks import register_b5_hooks
+
+    configure_logging(get_settings().log_level)
+    register_b5_hooks()
+    logger.info("B5 alert hooks registered in Celery worker process.")
+
+
+@task_failure.connect  # type: ignore[misc]
 def handle_task_failure(
     sender: Any = None,
     task_id: str | None = None,
@@ -21,11 +40,7 @@ def handle_task_failure(
     einfo: Any = None,
     **extra: Any,
 ) -> None:
-    """Record and log task failures when any Celery task fails.
-
-    Satisfies AC-05.6: The platform shall record or log the operational failure
-    so that it can be investigated.
-    """
+    """Record and log task failures when any Celery task fails."""
     if not task_id or exception is None:
         return
 
@@ -44,7 +59,7 @@ def handle_task_failure(
     )
 
 
-@task_retry.connect
+@task_retry.connect  # type: ignore[misc]
 def handle_task_retry(
     sender: Any = None,
     task_id: str | None = None,

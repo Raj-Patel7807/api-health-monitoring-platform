@@ -3,7 +3,10 @@ from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy import event, text
 
+from app.core.config import get_settings
+from app.db.session import create_database_engine, get_db_session
 from app.workers.celery_app import celery_app
 from app.workers.failure import (
     TaskFailureTracker,
@@ -22,6 +25,16 @@ from app.workers.tasks import (
 )
 
 
+def test_worker_session_closes_its_database_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "database_url", "sqlite://")
+    engine = create_database_engine()
+    closed = MagicMock()
+    event.listen(engine, "close", closed)
+    with get_db_session(engine) as session:
+        assert session.scalar(text("SELECT 1")) == 1
+    closed.assert_called_once()
+
+
 def test_worker_routes_keep_monitoring_and_side_effects_separate() -> None:
     assert celery_app.conf.task_routes["app.workers.tasks.run_health_check"] == {
         "queue": "monitoring"
@@ -36,6 +49,7 @@ def test_worker_routes_keep_monitoring_and_side_effects_separate() -> None:
 
 
 def test_celery_worker_crash_safety_and_plumbing_configuration() -> None:
+    assert celery_app.conf.worker_concurrency == 2
     # Acks late ensures tasks are acknowledged only after completion
     assert celery_app.conf.task_acks_late is True
     # Rejects and requeues task if worker process is lost/crashes
@@ -359,3 +373,39 @@ def test_failure_signal_redacts_traceback_and_unknown_parameter_values(
     assert record.exception_message == "[REDACTED]"
     assert secret not in str(record.to_dict())
     assert secret not in caplog.text
+
+
+def test_failure_tracker_defaults_max_entries_limit_offset_and_retries() -> None:
+    tracker = TaskFailureTracker()
+    assert tracker.max_entries == 200
+
+    rec = tracker.record_failure(
+        task_id="default-retry-check",
+        task_name="app.workers.tasks.run_health_check",
+        exception=RuntimeError("boom"),
+    )
+    assert rec.retries == 0
+
+    for i in range(55):
+        tracker.record_failure(
+            task_id=f"bulk-{i}",
+            task_name="app.workers.tasks.run_health_check",
+            exception=RuntimeError("boom"),
+        )
+
+    default_list = tracker.list_failures()
+    assert len(default_list) == 50
+    assert default_list[0].task_id == "bulk-54"
+
+    global_tracker = get_failure_tracker()
+    global_tracker.clear()
+    for i in range(55):
+        record_failed_task(
+            task_id=f"global-{i}",
+            task_name="app.workers.tasks.run_health_check",
+            exception=RuntimeError("boom"),
+        )
+    global_list = list_failed_tasks()
+    assert len(global_list) == 50
+    assert global_list[0].task_id == "global-54"
+    global_tracker.clear()

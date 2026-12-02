@@ -50,6 +50,7 @@ export const MONITOR_LIMITS = {
 } as const;
 
 export type Monitor = {
+    health_status?: "healthy" | "failing" | "unknown";
     id: string;
     name: string;
     url: string;
@@ -73,6 +74,52 @@ export type MonitorListResponse = {
     page_size: number;
     total: number;
 };
+
+/* ── Check Results ───────────────────────────────────────────────────────── */
+
+export type CheckResultStatus = "healthy" | "failing";
+
+/** One row from GET /monitors/{id}/results — mirrors API.md and backend schema. */
+export type CheckResult = {
+    id: string;
+    monitor_id?: string;
+    checked_at: string; // ISO 8601
+    status: CheckResultStatus;
+    http_status_code: number | null;
+    response_time_ms: number | null;
+    timeout: boolean;
+    connection_error: boolean;
+    ssl_error: boolean;
+    error_message: string | null;
+    response_body_excerpt: string | null;
+    created_at?: string;
+};
+
+export type CheckResultListResponse = {
+    items: CheckResult[];
+    page: number;
+    page_size: number;
+    total: number;
+    start_time?: string;
+    end_time?: string;
+};
+
+/** The four preset ranges available in the time-range selector. */
+export type TimeRange = "15m" | "1h" | "24h" | "7d" | "30d" | "custom";
+
+/** Query parameters accepted by getMonitorResults(). */
+export type CheckResultsParams = {
+    page?: number;
+    page_size?: number;
+    from?: string; // ISO 8601
+    to?: string; // ISO 8601
+    start_time?: string; // ISO 8601 with timezone (backend parameter)
+    end_time?: string; // ISO 8601 with timezone (backend parameter)
+    status?: CheckResultStatus | "";
+};
+
+/** Maximum allowed custom range in days (API returns 422 if exceeded). */
+export const MAX_CUSTOM_RANGE_DAYS = 31;
 
 export type MonitorFormValues = {
     name: string;
@@ -102,7 +149,7 @@ export const DEFAULT_FORM_VALUES: MonitorFormValues = {
     name: "",
     url: "",
     method: "GET",
-    check_interval_seconds: "60",
+    check_interval_seconds: "30",
     timeout_seconds: "10",
     expected_status_code: "200",
     failure_threshold: "3",
@@ -305,4 +352,28 @@ export function changedFields(
     }
 
     return changes;
+}
+
+export interface ExtractedEndpoint {
+    name: string;
+    method: HttpMethod;
+    url: string;
+    expected_status_code: number;
+    timeout_seconds: number;
+    check_interval_seconds: number;
+    failure_threshold: number;
+    recovery_threshold: number;
+    description?: string | null;
+}
+
+export interface MarkdownExtractResponse {
+    endpoints: ExtractedEndpoint[];
+    total_found: number;
+    warnings: string[];
+    used_llm: boolean;
+}
+
+export interface MonitorBatchCreateResponse {
+    created: Monitor[];
+    count: number;
 }

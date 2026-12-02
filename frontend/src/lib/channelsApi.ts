@@ -1,3 +1,6 @@
+import { validationError } from "./validationError";
+import { apiBase } from "./apiBase";
+import { withRequestReference } from "./requestReference";
 /**
  * API functions for notification channels (US-03).
  *
@@ -9,8 +12,7 @@
  *   response (which never contains secret_value) goes into the cache.
  */
 
-import { clearTokens, getAccessToken } from "./auth";
-import { refreshAccessToken } from "./authApi";
+import { authenticatedFetch } from "./authenticatedFetch";
 import type { Channel, ChannelListResponse, ChannelType } from "./channels";
 
 // ---------------------------------------------------------------------------
@@ -36,38 +38,13 @@ export class ApiError extends Error {
     }
 }
 
-function cleanMsg(raw: unknown): string {
-    if (typeof raw !== "string") return "";
-    return raw.replace(/^Value error,\s*/, "");
-}
-
 function parseErrorResponse(status: number, data: unknown): ApiError {
-    let message = "";
-    const code: string | null = null;
-    const fieldErrors: Partial<Record<string, string>> = {};
-
-    if (data && typeof data === "object") {
-        const record = data as Record<string, unknown>;
-        if (record.detail !== undefined) {
-            if (typeof record.detail === "string") {
-                message = cleanMsg(record.detail);
-            } else if (Array.isArray(record.detail)) {
-                for (const item of record.detail) {
-                    if (item && typeof item === "object") {
-                        const loc = (item as { loc?: unknown[] }).loc;
-                        const msg = cleanMsg((item as { msg?: unknown }).msg);
-                        if (Array.isArray(loc) && loc.length > 0) {
-                            const field = String(loc[loc.length - 1]);
-                            if (field && !fieldErrors[field]) {
-                                fieldErrors[field] = msg;
-                            }
-                        }
-                    }
-                }
-                if (!message) message = "Request data is invalid.";
-            }
-        }
-    }
+    const {
+        message: serverMessage,
+        code,
+        fields: fieldErrors,
+    } = validationError(data);
+    let message = serverMessage;
 
     if (!message) {
         if (status === 403) message = "You don't have permission to do that.";
@@ -88,60 +65,22 @@ async function buildApiError(response: Response): Promise<ApiError> {
     } catch {
         data = null;
     }
-    return parseErrorResponse(response.status, data);
-}
-
-async function sendRequest(
-    url: string,
-    init?: RequestInit,
-    token?: string | null,
-): Promise<Response> {
-    const headers = new Headers(init?.headers);
-    if (token) headers.set("Authorization", `Bearer ${token}`);
-    if (init?.body && !headers.has("Content-Type")) {
-        headers.set("Content-Type", "application/json");
-    }
-    return fetch(url, { ...init, headers });
+    return withRequestReference(
+        parseErrorResponse(response.status, data),
+        response,
+    );
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const apiBase =
-        (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
-        "http://localhost:8000";
     const url = `${apiBase}/api/v1${path}`;
-    const token = getAccessToken();
-
     let response: Response;
     try {
-        response = await sendRequest(url, init, token);
+        response = await authenticatedFetch(url, init);
     } catch {
         throw new ApiError(
             "Could not reach the server. Check your connection and try again.",
             0,
         );
-    }
-
-    if (response.status === 401) {
-        let refreshed = false;
-        try {
-            refreshed = await refreshAccessToken();
-        } catch {
-            refreshed = false;
-        }
-        if (refreshed) {
-            const newToken = getAccessToken();
-            try {
-                response = await sendRequest(url, init, newToken);
-            } catch {
-                throw new ApiError(
-                    "Could not reach the server. Check your connection and try again.",
-                    0,
-                );
-            }
-        } else {
-            clearTokens();
-            throw await buildApiError(response);
-        }
     }
 
     if (!response.ok) throw await buildApiError(response);

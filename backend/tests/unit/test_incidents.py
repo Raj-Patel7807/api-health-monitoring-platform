@@ -211,3 +211,113 @@ def test_hook_registration_and_unregistration() -> None:
 
     unregister_incident_opened_hook(hook)
     assert hook not in get_incident_opened_hooks()
+
+
+def test_process_monitor_failure_scopes_to_monitor_and_resets_recovery(
+    db_session: Session, sample_monitor: Monitor
+) -> None:
+    """Verify monitor isolation and recovery_count reset when process_monitor_failure is called."""
+    other_monitor = Monitor(
+        id=uuid4(),
+        team_id=sample_monitor.team_id,
+        name="Other Monitor",
+        url="https://other.example.com/health",
+        failure_threshold=3,
+        recovery_threshold=2,
+    )
+    db_session.add(other_monitor)
+    db_session.commit()
+
+    # Open an incident on other_monitor first; sample_monitor reaching threshold must open its own.
+    other_inc = process_monitor_failure(db_session, other_monitor, consecutive_failures=3)
+    db_session.commit()
+    assert other_inc is not None
+
+    my_inc = process_monitor_failure(db_session, sample_monitor, consecutive_failures=3)
+    db_session.commit()
+    assert my_inc is not None and my_inc.id != other_inc.id
+
+    # Simulate mid-recovery open incident and call process_monitor_failure directly.
+    my_inc.recovery_count = 1
+    db_session.commit()
+
+    updated = process_monitor_failure(db_session, sample_monitor, consecutive_failures=4)
+    db_session.commit()
+    assert updated is not None
+    assert updated.id == my_inc.id
+    assert updated.failure_count == 4
+    assert updated.recovery_count == 0
+    db_session.refresh(updated)
+    assert updated.recovery_count == 0
+    assert updated.failure_count == 4
+
+
+def test_process_monitor_failure_handles_concurrent_integrity_error(
+    db_session: Session, sample_monitor: Monitor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify IntegrityError conflict recovery for both recovering and non-recovering winners."""
+    from sqlalchemy.exc import IntegrityError
+
+    winner = Incident(
+        id=uuid4(),
+        monitor_id=sample_monitor.id,
+        status="open",
+        failure_count=3,
+        recovery_count=1,
+    )
+    other_monitor = Monitor(
+        id=uuid4(),
+        team_id=sample_monitor.team_id,
+        name="Unrelated",
+        url="https://unrelated.example.com",
+        failure_threshold=3,
+    )
+    db_session.add_all([other_monitor, winner])
+    db_session.commit()
+    db_session.refresh(sample_monitor)
+    db_session.refresh(other_monitor)
+
+    # Case 1: SQLite unique index raises IntegrityError while open incident has recovery_count > 0.
+    # Bypass initial select returning None so we enter the insert + IntegrityError branch.
+    real_execute = db_session.execute
+    calls = {"select_open": 0}
+
+    class _EmptyScalar:
+        def scalar_one_or_none(self):
+            return None
+
+    def fake_execute(stmt, *args, **kwargs):
+        sql = str(stmt)
+        if "FROM incidents" in sql and "SELECT" in sql and calls["select_open"] == 0:
+            calls["select_open"] += 1
+            return _EmptyScalar()
+        return real_execute(stmt, *args, **kwargs)
+
+    monkeypatch.setattr(db_session, "execute", fake_execute)
+
+    recovered = process_monitor_failure(db_session, sample_monitor, consecutive_failures=3)
+    assert recovered is not None
+    assert recovered.id == winner.id
+    assert recovered.failure_count == 4
+    assert recovered.recovery_count == 0
+
+    # Case 2: conflict when recovery_count == 0
+    calls["select_open"] = 0
+    res2 = process_monitor_failure(db_session, sample_monitor, consecutive_failures=3)
+    assert res2 is not None
+    assert res2.failure_count == 5
+
+    # Case 3: conflict when no open incident exists for this monitor (only another monitor has one)
+    real_flush = db_session.flush
+    flush_calls = {"n": 0}
+
+    def raise_integrity_once(*args, **kwargs):
+        if flush_calls["n"] == 0:
+            flush_calls["n"] += 1
+            raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+        return real_flush(*args, **kwargs)
+
+    monkeypatch.setattr(db_session, "flush", raise_integrity_once)
+    calls["select_open"] = 0
+    res3 = process_monitor_failure(db_session, other_monitor, consecutive_failures=3)
+    assert res3 is None

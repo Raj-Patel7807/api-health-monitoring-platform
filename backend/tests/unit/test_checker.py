@@ -15,6 +15,7 @@ The in-memory SQLite engine is re-used from the existing scheduler test pattern.
 import socket
 import ssl
 from collections.abc import Generator
+from contextlib import closing
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -96,7 +97,7 @@ def base_monitor(db_session: Session) -> Monitor:
 
 def _fake_response(status_code: int) -> httpx.Response:
     """Return a minimal httpx.Response with the given status code."""
-    return httpx.Response(status_code=status_code, content=b"")
+    return httpx.Response(status_code=status_code, stream=httpx.ByteStream(b""))
 
 
 # ===========================================================================
@@ -119,7 +120,7 @@ class TestExecuteHttpCheck:
     ) -> CheckResult:
         with patch("app.modules.monitors.checker.httpx.Client") as mock_cls:
             ctx = mock_cls.return_value.__enter__.return_value
-            ctx.request.side_effect = mock_client
+            ctx.stream.side_effect = lambda *args, **kwargs: closing(mock_client(*args, **kwargs))
             return execute_http_check(url, method, expected, timeout, user_agent, monitor_id)
 
     # AC-06.1 — expected status → healthy
@@ -320,7 +321,7 @@ class TestExecuteHttpCheck:
     def test_client_is_created_with_verify_and_timeout(self) -> None:
         with patch("app.modules.monitors.checker.httpx.Client") as mock_cls:
             ctx = mock_cls.return_value.__enter__.return_value
-            ctx.request.return_value = _fake_response(200)
+            ctx.stream.return_value.__enter__.return_value = _fake_response(200)
             execute_http_check(MONITOR_URL, "GET", 200, 7, USER_AGENT, MONITOR_ID)
 
         mock_cls.assert_called_once_with(timeout=7, verify=True, trust_env=False)
@@ -448,7 +449,7 @@ class TestCheckMonitorById:
         """Helper: run check_monitor_by_id with a mocked 'status_code' response."""
         with patch("app.modules.monitors.checker.httpx.Client") as mock_cls:
             ctx = mock_cls.return_value.__enter__.return_value
-            ctx.request.return_value = _fake_response(status_code)
+            ctx.stream.return_value.__enter__.return_value = _fake_response(status_code)
             return check_monitor_by_id(str(monitor.id), db_session=db_session)
 
     # AC-06.1 — healthy monitor → status=healthy, successes incremented
@@ -481,7 +482,7 @@ class TestCheckMonitorById:
     ) -> None:
         with patch("app.modules.monitors.checker.httpx.Client") as mock_cls:
             ctx = mock_cls.return_value.__enter__.return_value
-            ctx.request.side_effect = httpx.ReadTimeout("timed out", request=MagicMock())
+            ctx.stream.side_effect = httpx.ReadTimeout("timed out", request=MagicMock())
             result = check_monitor_by_id(str(base_monitor.id), db_session=db_session)
 
         assert result is not None
@@ -496,7 +497,7 @@ class TestCheckMonitorById:
     ) -> None:
         with patch("app.modules.monitors.checker.httpx.Client") as mock_cls:
             ctx = mock_cls.return_value.__enter__.return_value
-            ctx.request.side_effect = httpx.ConnectError("refused")
+            ctx.stream.side_effect = httpx.ConnectError("refused")
             result = check_monitor_by_id(str(base_monitor.id), db_session=db_session)
 
         assert result is not None
@@ -512,7 +513,7 @@ class TestCheckMonitorById:
             ssl_exc = ssl.SSLError("cert verify failed")
             conn_exc = httpx.ConnectError("SSL error")
             conn_exc.__cause__ = ssl_exc
-            ctx.request.side_effect = conn_exc
+            ctx.stream.side_effect = conn_exc
             result = check_monitor_by_id(str(base_monitor.id), db_session=db_session)
 
         assert result is not None
@@ -623,10 +624,10 @@ class TestCheckMonitorById:
 
         with patch("app.modules.monitors.checker.httpx.Client") as mock_cls:
             ctx = mock_cls.return_value.__enter__.return_value
-            ctx.request.return_value = _fake_response(200)
+            ctx.stream.return_value.__enter__.return_value = _fake_response(200)
             check_monitor_by_id(str(base_monitor.id), db_session=db_session)
 
-        sent_headers = ctx.request.call_args.kwargs["headers"]
+        sent_headers = ctx.stream.call_args.kwargs["headers"]
         assert sent_headers["User-Agent"] == "APIMonitor/1.0"
 
         # Real-session path: no db_session injected, so get_db_session() is used
@@ -640,7 +641,7 @@ class TestCheckMonitorById:
         ):
             mock_get.return_value.__enter__.return_value = db_session
             ctx = mock_cls.return_value.__enter__.return_value
-            ctx.request.return_value = _fake_response(200)
+            ctx.stream.return_value.__enter__.return_value = _fake_response(200)
 
             result = check_monitor_by_id(str(base_monitor.id))
 
@@ -683,7 +684,7 @@ def test_domain_resolving_to_private_address_is_blocked() -> None:
 
 def test_proxy_error_is_classified_as_connection_failure() -> None:
     with patch("app.modules.monitors.checker.httpx.Client") as cls:
-        cls.return_value.__enter__.return_value.request.side_effect = httpx.ProxyError(
+        cls.return_value.__enter__.return_value.stream.side_effect = httpx.ProxyError(
             "Proxy connection failed"
         )
         result = execute_http_check(MONITOR_URL, "GET", 200, 10, USER_AGENT, MONITOR_ID)
@@ -700,7 +701,9 @@ def test_overlapping_checks_do_not_lose_failure_increments(
         assert stale is not None
         assert stale.consecutive_failures == 0
         with patch("app.modules.monitors.checker.httpx.Client") as cls:
-            cls.return_value.__enter__.return_value.request.return_value = _fake_response(500)
+            cls.return_value.__enter__.return_value.stream.side_effect = lambda *args, **kwargs: (
+                closing(_fake_response(500))
+            )
             first = check_monitor_by_id(str(base_monitor.id), db_session=db_session)
             second = check_monitor_by_id(str(base_monitor.id), db_session=other_session)
         assert first is not None and first.consecutive_failures == 1
@@ -709,3 +712,141 @@ def test_overlapping_checks_do_not_lose_failure_increments(
         assert base_monitor.consecutive_failures == 2
     finally:
         other_session.close()
+
+
+def test_duplicate_scheduled_job_records_only_one_failure(db_session, base_monitor):
+    check_id = uuid4()
+    base_monitor.pending_check_id = check_id
+    db_session.commit()
+    with patch(
+        "app.modules.monitors.checker.execute_http_check",
+        return_value=CheckResult(str(base_monitor.id), "failing"),
+    ) as probe:
+        for _ in range(2):
+            check_monitor_by_id(str(base_monitor.id), db_session, str(check_id))
+    assert probe.call_count == 1
+    assert base_monitor.consecutive_failures == 1
+
+
+def test_large_response_closes_after_one_excerpt():
+    closed = []
+
+    class LargeBody(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"x" * 2000
+            raise AssertionError("checker consumed more than its excerpt budget")
+
+        def close(self):
+            closed.append(True)
+
+    transport = httpx.MockTransport(lambda request: httpx.Response(503, stream=LargeBody()))
+    client = httpx.Client(transport=transport)
+    with patch("app.modules.monitors.checker.httpx.Client", return_value=client):
+        result = execute_http_check(MONITOR_URL, "GET", 200, 5, USER_AGENT, MONITOR_ID)
+    assert result.body_excerpt == "x" * 500
+    assert closed == [True]
+
+
+def test_check_result_defaults_and_response_time_ms_calculation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify CheckResult defaults and millisecond latency math across all outcome paths."""
+    blank = CheckResult(monitor_id=MONITOR_ID, status="healthy")
+    assert blank.response_time_ms == 0
+    assert blank.body_excerpt is None
+    assert blank.consecutive_failures == 0
+    assert blank.consecutive_successes == 0
+
+    # Blocked target branch
+    monkeypatch.setattr(
+        "app.modules.monitors.checker.time.perf_counter", MagicMock(side_effect=[1.0, 1.25])
+    )
+    blocked = execute_http_check("http://127.0.0.1/x", "GET", 200, 5, USER_AGENT, MONITOR_ID)
+    assert blocked.response_time_ms == 250
+
+    # Healthy 200 branch (body_excerpt remains None even on identity encoding)
+    monkeypatch.setattr(
+        "app.modules.monitors.checker.time.perf_counter", MagicMock(side_effect=[2.0, 2.375])
+    )
+    with patch("app.modules.monitors.checker.httpx.Client") as cls:
+        cls.return_value.__enter__.return_value.stream.return_value.__enter__.return_value = (
+            httpx.Response(200, stream=httpx.ByteStream(b"ok"))
+        )
+        ok_res = execute_http_check(MONITOR_URL, "GET", 200, 5, USER_AGENT, MONITOR_ID)
+    assert ok_res.response_time_ms == 375
+    assert ok_res.body_excerpt is None
+
+    # Timeout branch
+    monkeypatch.setattr(
+        "app.modules.monitors.checker.time.perf_counter", MagicMock(side_effect=[3.0, 3.25])
+    )
+    with patch("app.modules.monitors.checker.httpx.Client") as cls:
+        cls.return_value.__enter__.return_value.stream.side_effect = httpx.ReadTimeout(
+            "t", request=MagicMock()
+        )
+        to_res = execute_http_check(MONITOR_URL, "GET", 200, 5, USER_AGENT, MONITOR_ID)
+    assert to_res.response_time_ms == 250
+
+    # ConnectError branch
+    monkeypatch.setattr(
+        "app.modules.monitors.checker.time.perf_counter", MagicMock(side_effect=[4.0, 4.125])
+    )
+    with patch("app.modules.monitors.checker.httpx.Client") as cls:
+        cls.return_value.__enter__.return_value.stream.side_effect = httpx.ConnectError("refused")
+        conn_res = execute_http_check(MONITOR_URL, "GET", 200, 5, USER_AGENT, MONITOR_ID)
+    assert conn_res.response_time_ms == 125
+
+    # Generic RequestError branch
+    monkeypatch.setattr(
+        "app.modules.monitors.checker.time.perf_counter", MagicMock(side_effect=[5.0, 5.5])
+    )
+    with patch("app.modules.monitors.checker.httpx.Client") as cls:
+        cls.return_value.__enter__.return_value.stream.side_effect = httpx.ProxyError("proxy")
+        req_res = execute_http_check(MONITOR_URL, "GET", 200, 5, USER_AGENT, MONITOR_ID)
+    assert req_res.response_time_ms == 500
+
+
+def test_is_public_target_ports_and_malformed_url() -> None:
+    """Verify default port selection (80 vs 443) and ValueError handling in is_public_target."""
+    from app.modules.monitors.checker import is_public_target
+
+    ports: list[int] = []
+
+    def fake_dns(host: str, port: int, type: int = 0):
+        ports.append(port)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    with patch("app.modules.monitors.checker.socket.getaddrinfo", side_effect=fake_dns):
+        assert is_public_target("http://example.com/health") is True
+        assert is_public_target("https://example.com/health") is True
+    assert ports == [80, 443]
+    assert is_public_target("http://[::1") is False
+
+
+def test_checker_skips_compressed_excerpt_and_passes_is_healthy_to_backoff_and_incidents(
+    db_session: Session, base_monitor: Monitor
+) -> None:
+    """Verify compressed responses skip excerpt, and failing check triggers backoff & incident."""
+    import gzip
+
+    base_monitor.failure_threshold = 1
+    db_session.commit()
+
+    resp = httpx.Response(
+        500, headers={"Content-Encoding": "gzip"}, content=gzip.compress(b"compressed")
+    )
+    with patch("app.modules.monitors.checker.httpx.Client") as cls:
+        cls.return_value.__enter__.return_value.stream.return_value.__enter__.return_value = resp
+        res = check_monitor_by_id(str(base_monitor.id), db_session=db_session)
+
+    assert res is not None
+    assert res.status == "failing"
+    assert res.body_excerpt is None
+    db_session.refresh(base_monitor)
+    assert base_monitor.backoff_until is not None
+
+    from app.modules.incidents.models import Incident
+
+    inc = db_session.query(Incident).filter(Incident.monitor_id == base_monitor.id).one_or_none()
+    assert inc is not None
+    assert inc.status == "open"
