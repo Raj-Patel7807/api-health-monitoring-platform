@@ -54,6 +54,7 @@ class User(Base):
     )
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
     password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    password_version: Mapped[int] = mapped_column(default=0, server_default="0")
     google_id: Mapped[str | None] = mapped_column(
         String(255), nullable=True, unique=True, index=True
     )

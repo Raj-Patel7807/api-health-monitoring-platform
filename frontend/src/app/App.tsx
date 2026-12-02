@@ -14,6 +14,7 @@ import { AuthLayout } from "./components/AuthLayout";
 
 const LoginPage = lazy(routes.login);
 const SignupPage = lazy(routes.signup);
+const PasswordRecoveryPage = lazy(routes.recovery);
 const VerifyEmailPage = lazy(routes.verify);
 const WorkspaceLayout = lazy(routes.workspace);
 const DashboardPage = lazy(routes.dashboard);
@@ -92,6 +93,16 @@ export function App() {
                                     element={<VerifyEmailPage />}
                                 />
                             </Route>
+                        </Route>
+                        <Route element={<AuthLayout />}>
+                            <Route
+                                path="/forgot-password"
+                                element={<PasswordRecoveryPage />}
+                            />
+                            <Route
+                                path="/reset-password"
+                                element={<PasswordRecoveryPage />}
+                            />
                         </Route>
                         <Route element={<ProtectedRoute />}>
                             <Route element={<WorkspaceLayout />}>

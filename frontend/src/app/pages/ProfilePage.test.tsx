@@ -109,85 +109,14 @@ describe("ProfilePage (US-01, US-19, Issue #77)", () => {
         ).toBeInTheDocument();
     });
 
-    it("validates and submits password change", async () => {
-        const updateSpy = vi.spyOn(authApi, "updateMe").mockResolvedValue({
-            ...mockUser,
-        });
-
+    it("keeps password recovery on the sign-in screen", async () => {
         renderProfilePage();
-
-        expect(await screen.findByTestId("profile-name")).toBeInTheDocument();
-
-        const currentPwdInput = screen.getByLabelText("Current Password");
-        const newPwdInput = screen.getByLabelText("New Password");
-        const confirmPwdInput = screen.getByLabelText("Confirm New Password");
-
-        // Test mismatch validation
-        fireEvent.change(currentPwdInput, {
-            target: { value: "oldpassword123" },
-        });
-        fireEvent.change(newPwdInput, { target: { value: "newpassword123" } });
-        fireEvent.change(confirmPwdInput, {
-            target: { value: "mismatchpass" },
-        });
-
-        fireEvent.click(
-            screen.getByRole("button", { name: "Change Password" }),
-        );
-
-        expect(await screen.findByRole("alert")).toHaveTextContent(
-            "New passwords do not match.",
-        );
-        expect(updateSpy).not.toHaveBeenCalled();
-
-        // Fix mismatch and submit
-        fireEvent.change(confirmPwdInput, {
-            target: { value: "newpassword123" },
-        });
-        fireEvent.click(
-            screen.getByRole("button", { name: "Change Password" }),
-        );
-
-        await waitFor(() => {
-            expect(updateSpy).toHaveBeenCalledWith({
-                current_password: "oldpassword123",
-                new_password: "newpassword123",
-            });
-        });
-
+        await screen.findByTestId("profile-name");
         expect(
-            await screen.findByText("Password changed successfully."),
-        ).toBeInTheDocument();
-        expect(currentPwdInput).toHaveValue("");
-        expect(newPwdInput).toHaveValue("");
-        expect(confirmPwdInput).toHaveValue("");
-    });
-
-    it("handles password change error from API", async () => {
-        vi.spyOn(authApi, "updateMe").mockRejectedValue(
-            new Error("Incorrect current password."),
-        );
-
-        renderProfilePage();
-
-        expect(await screen.findByTestId("profile-name")).toBeInTheDocument();
-
-        fireEvent.change(screen.getByLabelText("Current Password"), {
-            target: { value: "wrongoldpass" },
-        });
-        fireEvent.change(screen.getByLabelText("New Password"), {
-            target: { value: "newpassword123" },
-        });
-        fireEvent.change(screen.getByLabelText("Confirm New Password"), {
-            target: { value: "newpassword123" },
-        });
-
-        fireEvent.click(
-            screen.getByRole("button", { name: "Change Password" }),
-        );
-
-        expect(await screen.findByRole("alert")).toHaveTextContent(
-            "Incorrect current password.",
-        );
+            screen.queryByLabelText("Current Password"),
+        ).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole("button", { name: "Change Password" }),
+        ).not.toBeInTheDocument();
     });
 });

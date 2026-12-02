@@ -1,4 +1,3 @@
-import { PasswordField } from "../components/PasswordField";
 import { ActionButton } from "../components/ActionButton";
 import { ErrorNotice, LoadingRows } from "../components/PageFeedback";
 import { pasteTrimmed } from "../inputFormatting";
@@ -33,12 +32,6 @@ export function ProfilePage() {
     const [fullName, setFullName] = useState("");
     const [email, setEmail] = useState("");
 
-    // Password change form state
-    const [currentPassword, setCurrentPassword] = useState("");
-    const [newPassword, setNewPassword] = useState("");
-    const [confirmPassword, setConfirmPassword] = useState("");
-    const [passwordError, setPasswordError] = useState<string | null>(null);
-
     // Sync input fields when user profile data loads
     useEffect(() => {
         if (user) {
@@ -64,29 +57,6 @@ export function ProfilePage() {
         },
     });
 
-    // Mutation: Change Password
-    const changePasswordMutation = useMutation({
-        mutationFn: (payload: {
-            current_password: string;
-            new_password: string;
-        }) => updateMe(payload),
-        onSuccess: async () => {
-            setCurrentPassword("");
-            setNewPassword("");
-            setConfirmPassword("");
-            setPasswordError(null);
-            addToast("Password changed successfully.", "success");
-        },
-        onError: (err) => {
-            const message =
-                err instanceof Error
-                    ? err.message
-                    : "Could not change password. Please try again.";
-            setPasswordError(message);
-            addToast(message, "error");
-        },
-    });
-
     const handleUpdateProfile = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         if (updateProfileMutation.isPending) return;
@@ -101,37 +71,6 @@ export function ProfilePage() {
         updateProfileMutation.mutate({
             full_name: trimmedName,
             email: trimmedEmail,
-        });
-    };
-
-    const handleChangePassword = (e: FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        if (changePasswordMutation.isPending) return;
-        setPasswordError(null);
-
-        if (!currentPassword) {
-            setPasswordError("Current password is required.");
-            addToast("Current password is required.", "error");
-            return;
-        }
-
-        if (newPassword.length < 8) {
-            const msg = "New password must be at least 8 characters.";
-            setPasswordError(msg);
-            addToast(msg, "error");
-            return;
-        }
-
-        if (newPassword !== confirmPassword) {
-            const msg = "New passwords do not match.";
-            setPasswordError(msg);
-            addToast(msg, "error");
-            return;
-        }
-
-        changePasswordMutation.mutate({
-            current_password: currentPassword,
-            new_password: newPassword,
         });
     };
 
@@ -150,7 +89,7 @@ export function ProfilePage() {
             <header className="profile-header">
                 <h1>User Profile</h1>
                 <p className="profile-subtitle">
-                    Manage your personal information and account security.
+                    Manage your personal information.
                 </p>
             </header>
 
@@ -290,67 +229,6 @@ export function ProfilePage() {
                                 pendingLabel="Saving…"
                             >
                                 Save Details
-                            </ActionButton>
-                        </form>
-                    </section>
-
-                    {/* Change Password Form */}
-                    <section
-                        className="profile-card"
-                        aria-labelledby="change-password-heading"
-                    >
-                        <h2 id="change-password-heading">Change Password</h2>
-                        <form
-                            className="profile-form"
-                            onSubmit={handleChangePassword}
-                            data-testid="change-password-form"
-                        >
-                            <div className="profile-form-group">
-                                <PasswordField
-                                    id="profile-current-password"
-                                    value={currentPassword}
-                                    onChange={setCurrentPassword}
-                                    label="Current Password"
-                                    autoComplete="current-password"
-                                />
-                            </div>
-
-                            <div className="profile-form-group">
-                                <PasswordField
-                                    id="profile-new-password"
-                                    value={newPassword}
-                                    onChange={setNewPassword}
-                                    label="New Password"
-                                    autoComplete="new-password"
-                                    guide
-                                />
-                            </div>
-
-                            <div className="profile-form-group">
-                                <PasswordField
-                                    id="profile-confirm-password"
-                                    value={confirmPassword}
-                                    onChange={setConfirmPassword}
-                                    label="Confirm New Password"
-                                    autoComplete="new-password"
-                                />
-                            </div>
-
-                            {passwordError && (
-                                <p role="alert" className="profile-error">
-                                    {passwordError}
-                                </p>
-                            )}
-
-                            <ActionButton
-                                type="submit"
-                                className="profile-button"
-                                pending={changePasswordMutation.isPending}
-                                success={changePasswordMutation.isSuccess}
-                                failed={changePasswordMutation.isError}
-                                pendingLabel="Saving…"
-                            >
-                                Change Password
                             </ActionButton>
                         </form>
                     </section>

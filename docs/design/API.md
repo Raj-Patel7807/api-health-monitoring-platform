@@ -25,11 +25,11 @@ this file **in the same PR** as any endpoint change.
 
 ### Authentication ✅
 Send `Authorization: Bearer <access_token>` on every endpoint except
-`POST /auth/signup`, `POST /auth/login` and `POST /auth/refresh`.
+the public sign-in, registration, email verification, password recovery, and token refresh endpoints.
 
 - Access token lifetime: 15 minutes. Refresh token lifetime: 7 days.
 - A refresh token cannot be used as an access token (and vice versa) → 401.
-- The token carries only the user id. **The role is looked up on every request**, so a role change takes effect immediately.
+- Session tokens carry the user ID and password version. **The role is looked up on every request**, so a role change takes effect immediately.
 - Missing `Authorization` header: FastAPI returns 401 or 403 depending on its version.
   Frontend rule: treat any 401 as "try refresh once, then go to login".
 
@@ -156,6 +156,13 @@ to prevent user/email enumeration.
 { "message": "If an unverified account with this email exists, a new verification link has been sent." }
 ```
 Errors: `422` validation.
+
+### Password recovery
+
+From sign-in, **Forgot password?** opens the recovery form. Both endpoints are public.
+
+- `POST /auth/forgot-password` accepts `email` and returns the same `202` acknowledgement for all addresses. The notifications worker emails active password accounts a 30-minute reset link. Google-only accounts receive Google sign-in instructions. Repeated requests for an address are limited to one per minute.
+- `POST /auth/reset-password` accepts `token`, `new_password`, and `confirm_password`. Both passwords must match and follow the registration password rules. A successful reset verifies mailbox ownership, invalidates outstanding reset links and existing sessions, and returns `204`. Invalid, expired, and used links return `400`.
 
 ### `POST /auth/refresh` ✅
 ```json

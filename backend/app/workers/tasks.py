@@ -305,3 +305,35 @@ def send_verification_email(
         return True
     except TemporaryEmailDeliveryError as exc:
         raise self.retry(exc=exc, countdown=60) from exc
+
+
+@celery_app.task(bind=True, name="app.workers.tasks.send_password_reset_email", max_retries=3)
+def send_password_reset_email(self: Task, email: str) -> None:
+    from app.auth.tokens import PASSWORD_RESET_MINUTES, create_password_reset_token
+    from app.core.config import get_settings
+    from app.db.models import User
+    from app.services.email_sender import TemporaryEmailDeliveryError, send_email
+
+    frontend = get_settings().frontend_url.rstrip("/")
+    with get_db_session() as session:
+        user = session.scalar(select(User).where(User.email == email, User.is_active.is_(True)))
+        if user is None:
+            return
+        recipient = user.email
+        if user.password_hash is None:
+            body = (
+                "Your PulseWatch account uses Google sign-in. "
+                f"Continue with Google at {frontend}/login"
+            )
+        else:
+            token = create_password_reset_token(str(user.id), user.email, user.password_version)
+            body = (
+                "Choose a new PulseWatch password using the link below "
+                f"within {PASSWORD_RESET_MINUTES} minutes.\n\n"
+                f"{frontend}/reset-password#token={token}\n\n"
+                "If you didn't request this email, you can ignore it."
+            )
+    try:
+        send_email(recipient, "PulseWatch password recovery", body)
+    except TemporaryEmailDeliveryError as exc:
+        raise self.retry(exc=exc, countdown=60) from exc

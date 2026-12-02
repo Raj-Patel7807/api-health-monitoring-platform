@@ -57,4 +57,6 @@ async def get_current_user(
             detail="User not found, inactive, or email unverified.",
         )
 
+    if payload.get("pwdv", 0) != (user.password_version or 0):
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
     return user
