@@ -55,6 +55,8 @@ continuous; assign it as ongoing effort, not a one-sprint task.
 **Demo:** `docker compose up --build` boots the stack. CI is green on a sample
 PR. `/health` returns `200 OK`.
 
+**Diagrams:** [Class Diagram](../design/diagrams/class/sprint-1-class.md) · [Sequence Diagram](../design/diagrams/sequence/sprint-1-sequence.md)
+
 ---
 
 ## Sprint 2 — Build the Monitoring Loop (Weeks 3–4, 29 pts)
@@ -88,6 +90,8 @@ tuning, just less politely.
 **Demo:** Register a test endpoint. Celery Beat schedules checks. Worker pings
 it and logs healthy / timeout / wrong-status / connection-error / SSL-failure
 results. Rate limiting visible in logs.
+
+**Diagrams:** [Class Diagram](../design/diagrams/class/sprint-2-class.md) · [Sequence Diagram](../design/diagrams/sequence/sprint-2-sequence.md)
 
 ---
 
@@ -146,6 +150,8 @@ failures, an incident opens and one alert is sent. Repeated failures do not
 produce duplicate alerts. Recovery resolves the incident and sends one
 recovery alert.
 
+**Diagrams:** [Class Diagram](../design/diagrams/class/sprint-3-class.md) · [Sequence Diagram](../design/diagrams/sequence/sprint-3-sequence.md)
+
 ---
 
 ## Sprint 4 — Visibility and Access Control (Weeks 7–8, 13 pts)
@@ -180,6 +186,8 @@ for that first if needed, then RBAC.
 Admin assigns Operator/Read-Only roles. Read-Only users cannot modify
 endpoints or see full secret values. Attempted unauthorized actions return
 403.
+
+**Diagrams:** [Class Diagram](../design/diagrams/class/sprint-4-class.md) · [Sequence Diagram](../design/diagrams/sequence/sprint-4-sequence.md)
 
 ---
 
