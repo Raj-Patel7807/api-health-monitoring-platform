@@ -52,8 +52,15 @@ DEFAULT_TARGETS: dict[str, list[str]] = {
     "app/auth/tokens.py": [
         "tests/unit/test_auth_tokens.py",
     ],
+    "app/auth/dependencies.py": [
+        "tests/unit/test_auth_dependencies.py",
+        "tests/unit/test_rbac.py",
+    ],
     "app/auth/password.py": [
         "tests/unit/test_auth_password.py",
+    ],
+    "app/services/email_sender.py": [
+        "tests/unit/test_email_sender.py",
     ],
     "app/modules/importer/ssrf.py": [
         "tests/unit/test_importer_service.py",
