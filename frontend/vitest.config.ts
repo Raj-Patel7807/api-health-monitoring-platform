@@ -6,6 +6,8 @@ export default defineConfig({
     test: {
         environment: "jsdom",
         globals: true,
+        maxWorkers: 2,
+        testTimeout: 15000,
         exclude: ["e2e/**", "node_modules/**", "coverage/**"],
         setupFiles: ["./src/test/setup.ts"],
         coverage: {
