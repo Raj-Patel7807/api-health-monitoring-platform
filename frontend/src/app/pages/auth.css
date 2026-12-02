@@ -129,26 +129,73 @@
 
 /* OAuth & Divider */
 .auth-oauth-section {
+    width: 100%;
     margin-bottom: var(--space-4);
 }
 
 .google-auth-wrapper {
+    position: relative;
     width: 100%;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: opacity var(--transition-fast);
+}
+
+.google-auth-wrapper[data-disabled="true"] {
+    opacity: 0.6;
+}
+
+.google-auth-wrapper[data-status="error"] {
+    min-height: 0;
+    display: none;
+}
+
+.google-btn-skeleton {
+    position: absolute;
+    inset: 2px 0;
+    margin: 0;
+    pointer-events: none;
+}
+
+.google-btn-skeleton span {
+    height: 40px;
+    border-radius: 11px;
+}
+
+.google-btn-container {
+    width: 100%;
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* Keep iframe color-scheme aligned with GSI markup so dark-mode Chromium does not paint a white halo. */
+    color-scheme: light;
+}
+
+.google-btn-container iframe {
+    display: block;
+    margin: 0 auto !important;
+    max-width: 100%;
+    color-scheme: light;
 }
 
 .google-btn-fallback {
     width: 100%;
+    min-height: 44px;
     display: flex;
     align-items: center;
     justify-content: center;
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
-    background: #ffffff;
-    color: #374151;
-    border: 1px solid var(--clr-border);
-    border-radius: var(--radius-md);
-    font-size: 0.95rem;
-    font-weight: 500;
+    background: var(--clr-bg-elevated);
+    color: var(--clr-text-primary);
+    border: 1px solid var(--clr-border-glow);
+    border-radius: 11px;
+    font-family: var(--font-sans);
+    font-size: 0.92rem;
+    font-weight: 550;
     cursor: pointer;
     transition:
         background-color var(--transition-fast),
@@ -156,8 +203,8 @@
 }
 
 .google-btn-fallback:hover:not(:disabled) {
-    background: #f9fafb;
-    border-color: #d1d5db;
+    background: var(--clr-bg-input);
+    border-color: var(--clr-text-muted);
 }
 
 .auth-divider {

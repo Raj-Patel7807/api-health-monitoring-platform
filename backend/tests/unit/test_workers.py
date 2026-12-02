@@ -373,3 +373,39 @@ def test_failure_signal_redacts_traceback_and_unknown_parameter_values(
     assert record.exception_message == "[REDACTED]"
     assert secret not in str(record.to_dict())
     assert secret not in caplog.text
+
+
+def test_failure_tracker_defaults_max_entries_limit_offset_and_retries() -> None:
+    tracker = TaskFailureTracker()
+    assert tracker.max_entries == 200
+
+    rec = tracker.record_failure(
+        task_id="default-retry-check",
+        task_name="app.workers.tasks.run_health_check",
+        exception=RuntimeError("boom"),
+    )
+    assert rec.retries == 0
+
+    for i in range(55):
+        tracker.record_failure(
+            task_id=f"bulk-{i}",
+            task_name="app.workers.tasks.run_health_check",
+            exception=RuntimeError("boom"),
+        )
+
+    default_list = tracker.list_failures()
+    assert len(default_list) == 50
+    assert default_list[0].task_id == "bulk-54"
+
+    global_tracker = get_failure_tracker()
+    global_tracker.clear()
+    for i in range(55):
+        record_failed_task(
+            task_id=f"global-{i}",
+            task_name="app.workers.tasks.run_health_check",
+            exception=RuntimeError("boom"),
+        )
+    global_list = list_failed_tasks()
+    assert len(global_list) == 50
+    assert global_list[0].task_id == "global-54"
+    global_tracker.clear()

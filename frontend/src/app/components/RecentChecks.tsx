@@ -2,7 +2,8 @@ import { ActionButton } from "./ActionButton";
 import { ErrorNotice, LoadingRows } from "./PageFeedback";
 import { useState } from "react";
 import { CheckPlot } from "./CheckPlot";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { historyWindow, windowParams } from "../../lib/historyWindow";
 import { getMonitorResults } from "../../lib/monitorsApi";
 
 export function RecentChecks({ monitorId }: { monitorId: string }) {
@@ -12,8 +13,13 @@ export function RecentChecks({ monitorId }: { monitorId: string }) {
     const [showExcerpt, setShowExcerpt] = useState(false);
     const [limit, setLimit] = useState(20);
     const { data, isError, error, dataUpdatedAt, refetch } = useQuery({
-        queryKey: ["recent-checks", monitorId],
-        queryFn: () => getMonitorResults(monitorId, { page_size: 20 }),
+        queryKey: ["recent-checks", monitorId, limit],
+        queryFn: () =>
+            getMonitorResults(monitorId, {
+                page_size: limit,
+                ...windowParams(historyWindow("30d", "", "")),
+            }),
+        placeholderData: keepPreviousData,
         refetchInterval: 30_000,
     });
     const checks = [...(data?.items ?? [])]
@@ -59,7 +65,7 @@ export function RecentChecks({ monitorId }: { monitorId: string }) {
                 <ErrorNotice
                     title="Couldn’t refresh recent checks."
                     description={
-                        data
+                        data && dataUpdatedAt > 0
                             ? "Showing checks saved at " +
                               new Date(dataUpdatedAt).toLocaleTimeString()
                             : undefined
