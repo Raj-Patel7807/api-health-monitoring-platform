@@ -79,7 +79,9 @@ def test_refreshes_sender_credentials_and_posts_rfc_message(monkeypatch):
     [
         (403, "insufficientPermissions", False),
         (403, "userRateLimitExceeded", True),
+        (408, "", True),
         (429, "", True),
+        (500, "", True),
         (503, "", True),
         (400, "", False),
     ],
@@ -108,3 +110,22 @@ def test_missing_sender_configuration_fails_before_network(monkeypatch):
     with pytest.raises(email_sender.EmailDeliveryError, match="missing"):
         email_sender.send_email("oncall@example.org", "Incident", "body")
     assert not requests
+
+
+def test_gmail_send_enforces_timeout_and_disables_redirects(monkeypatch):
+    from google.auth.transport.requests import AuthorizedSession
+
+    mock_google(monkeypatch)
+    captured_kwargs: list[dict[str, object]] = []
+    real_post = AuthorizedSession.post
+
+    def spy_post(self, url, *args, **kwargs):
+        captured_kwargs.append(dict(kwargs))
+        return real_post(self, url, *args, **kwargs)
+
+    monkeypatch.setattr(AuthorizedSession, "post", spy_post)
+    email_sender.send_email("oncall@example.org", "Incident", "body")
+
+    assert len(captured_kwargs) == 1
+    assert captured_kwargs[0]["timeout"] == 10
+    assert captured_kwargs[0]["allow_redirects"] is False
