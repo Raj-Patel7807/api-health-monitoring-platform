@@ -518,3 +518,80 @@ def test_partial_publication_retries_only_uncommitted_monitor(db_session: Sessio
         find_and_schedule_due_monitors(db_session, now, interrupted)
     find_and_schedule_due_monitors(db_session, now, lambda m, c: accepted.append((m, c)))
     assert len(accepted) == len({m for m, _ in accepted}) == 2
+
+
+def test_scheduler_exact_backoff_boundary_and_interval_fallbacks(db_session: Session) -> None:
+    now = datetime(2026, 10, 14, 12, 0, 0, tzinfo=UTC)
+    existing_check_id = uuid4()
+
+    # Exact backoff_until == now boundary; current_interval_seconds == 0 uses check_interval
+    m1 = Monitor(
+        id=uuid4(),
+        team_id=uuid4(),
+        name="Exact Backoff Boundary",
+        url="https://api1.example.com/health",
+        enabled=True,
+        check_interval_seconds=45,
+        current_interval_seconds=0,
+        next_check_at=now - timedelta(seconds=5),
+        backoff_until=now,
+        pending_check_id=existing_check_id,
+    )
+    # Both current_interval_seconds and check_interval_seconds <= 0 fall back to 60s
+    m2 = Monitor(
+        id=uuid4(),
+        team_id=uuid4(),
+        name="Zero Interval Fallback",
+        url="https://api2.example.com/health",
+        enabled=True,
+        check_interval_seconds=0,
+        current_interval_seconds=0,
+        next_check_at=now,
+        backoff_until=None,
+    )
+    db_session.add_all([m1, m2])
+    db_session.commit()
+
+    dispatched: list[tuple[str, str]] = []
+    queued = find_and_schedule_due_monitors(
+        session=db_session,
+        now=now,
+        task_dispatcher=lambda mid, cid: dispatched.append((mid, cid)),
+    )
+
+    assert set(queued) == {str(m1.id), str(m2.id)}
+    assert (str(m1.id), str(existing_check_id)) in dispatched
+    db_session.refresh(m1)
+    db_session.refresh(m2)
+    assert m1.next_check_at == now + timedelta(seconds=45)
+    assert m2.next_check_at == now + timedelta(seconds=60)
+
+
+def test_scheduler_populate_existing_sees_concurrent_update(db_session: Session) -> None:
+    now = datetime(2026, 10, 14, 12, 0, 0, tzinfo=UTC)
+    monitor = Monitor(
+        id=uuid4(),
+        team_id=uuid4(),
+        name="Cached In Session",
+        url="https://api.example.com/health",
+        enabled=True,
+        check_interval_seconds=60,
+        current_interval_seconds=60,
+        next_check_at=now,
+    )
+    db_session.add(monitor)
+    db_session.commit()
+
+    # Keep `monitor` loaded in `db_session` identity map, then update via another session.
+    other = Session(db_session.get_bind())
+    try:
+        other_mon = other.get(Monitor, monitor.id)
+        assert other_mon is not None
+        other_mon.current_interval_seconds = 120
+        other.commit()
+    finally:
+        other.close()
+
+    queued = find_and_schedule_due_monitors(db_session, now=now, task_dispatcher=lambda *_: None)
+    assert queued == [str(monitor.id)]
+    assert monitor.next_check_at == now + timedelta(seconds=120)

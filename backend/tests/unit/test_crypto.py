@@ -316,3 +316,10 @@ def test_both_errors_share_a_base_class() -> None:
 def test_non_string_plaintext_raises_type_error() -> None:
     with pytest.raises(TypeError):
         encrypt(None, key=generate_key())  # type: ignore[arg-type]
+
+
+def test_aes_gcm_nonce_size_is_twelve_bytes() -> None:
+    assert NONCE_SIZE_BYTES == 12
+    raw = _raw(encrypt("abc", key=generate_key()))
+    # version (1) + nonce (12) + ciphertext (3) + GCM tag (16) = 32 bytes
+    assert len(raw) == 32

@@ -226,3 +226,25 @@ async def test_update_team_member_role_cross_team_404(
 
     assert exc_info.value.status_code == 404
     assert "not found" in exc_info.value.detail.lower()
+
+
+@pytest.mark.asyncio
+async def test_update_non_admin_role_succeeds_with_single_admin(
+    db_session: AsyncSession,
+) -> None:
+    """Changing a non-admin member's role must succeed even when only one admin exists."""
+    team = Team(id=uuid4(), name="Single Admin Team")
+    admin = User(id=uuid4(), email="sole@test.com", full_name="Sole", password_hash="hash")
+    op = User(id=uuid4(), email="op_only@test.com", full_name="Op", password_hash="hash")
+    db_session.add_all([team, admin, op])
+    db_session.add_all(
+        [
+            TeamMembership(team_id=team.id, user_id=admin.id, role=TeamRole.admin),
+            TeamMembership(team_id=team.id, user_id=op.id, role=TeamRole.operator),
+        ]
+    )
+    await db_session.commit()
+
+    res = await update_team_member_role(db_session, team.id, op.id, TeamRole.read_only)
+    assert res.user_id == op.id
+    assert res.role == TeamRole.read_only
