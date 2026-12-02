@@ -267,3 +267,89 @@ def test_tampered_secret_ref_fails_decryption() -> None:
     tampered = token[:-4] + ("AAAA" if token[-4:] != "AAAA" else "BBBB")
     with pytest.raises(DecryptionError):
         decrypt(tampered)
+
+
+@pytest.mark.asyncio
+async def test_get_and_list_channels_with_real_sqlite_queries() -> None:
+    """Execute real SQLAlchemy queries to verify team isolation, soft-delete, and scope filters."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.db.base import Base
+    from app.db.models import Team
+    from app.modules.monitors.models import Monitor
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        async with session_factory() as db:
+            team_a = Team(id=uuid4(), name="Team A")
+            team_b = Team(id=uuid4(), name="Team B")
+            mon_1 = Monitor(id=uuid4(), team_id=team_a.id, name="M1", url="https://a.example.com")
+            mon_2 = Monitor(id=uuid4(), team_id=team_a.id, name="M2", url="https://b.example.com")
+            db.add_all([team_a, team_b, mon_1, mon_2])
+            await db.flush()
+
+            ch_team = NotificationChannel(
+                id=uuid4(),
+                team_id=team_a.id,
+                monitor_id=None,
+                type="email",
+                name="Team Email",
+                secret_ref="enc-1",
+                secret_display_hint="a…@b.com",
+            )
+            ch_mon1 = NotificationChannel(
+                id=uuid4(),
+                team_id=team_a.id,
+                monitor_id=mon_1.id,
+                type="email",
+                name="Mon 1 Email",
+                secret_ref="enc-2",
+                secret_display_hint="m…@b.com",
+            )
+            ch_deleted = NotificationChannel(
+                id=uuid4(),
+                team_id=team_a.id,
+                monitor_id=None,
+                type="email",
+                name="Deleted",
+                secret_ref="enc-3",
+                secret_display_hint="d…@b.com",
+                deleted_at=datetime.now(UTC),
+            )
+            ch_other_team = NotificationChannel(
+                id=uuid4(),
+                team_id=team_b.id,
+                monitor_id=None,
+                type="email",
+                name="Other Team",
+                secret_ref="enc-4",
+                secret_display_hint="o…@b.com",
+            )
+            db.add_all([ch_team, ch_mon1, ch_deleted, ch_other_team])
+            await db.commit()
+
+            # get_channel filters by id, team_id, and deleted_at IS NULL
+            assert (await service.get_channel(db, team_a.id, ch_team.id)) is not None
+            assert await service.get_channel(db, team_b.id, ch_team.id) is None
+            assert await service.get_channel(db, team_a.id, ch_deleted.id) is None
+            assert await service.get_channel(db, team_a.id, uuid4()) is None
+
+            # list_channels returns all non-deleted channels for team_a
+            all_a = await service.list_channels(db, team_a.id)
+            assert {c.id for c in all_a} == {ch_team.id, ch_mon1.id}
+
+            # monitor_id filter returns only channels for that monitor
+            mon1_only = await service.list_channels(db, team_a.id, monitor_id=mon_1.id)
+            assert [c.id for c in mon1_only] == [ch_mon1.id]
+
+            # scope_team_only=True returns only monitor_id IS NULL channels
+            team_only = await service.list_channels(db, team_a.id, scope_team_only=True)
+            assert [c.id for c in team_only] == [ch_team.id]
+    finally:
+        await engine.dispose()
