@@ -67,3 +67,41 @@ async def test_incident_queries_filter_every_page_and_exclude_deleted_monitors(
     assert detail.state == "recovering"
     assert await get_incident(incident_store, owner.id, archived.id) is None
     assert await get_incident(incident_store, owner.id, isolated.id) is None
+
+
+async def test_list_incidents_default_pagination_and_page_size_clamp(
+    incident_store: AsyncSession,
+) -> None:
+    """Verify default page=1, page_size=20, page=2 offset, and max page_size=100 clamping."""
+    now = datetime.now(UTC)
+    owner = Team(id=uuid4(), name="Paginated Owners")
+    monitor = Monitor(id=uuid4(), team_id=owner.id, name="Bulk API", url="https://example.test/")
+    incident_store.add_all([owner, monitor])
+    await incident_store.flush()
+
+    incidents = [
+        Incident(
+            id=uuid4(),
+            monitor_id=monitor.id,
+            status="resolved",
+            opened_at=now - timedelta(minutes=i),
+            resolved_at=now,
+        )
+        for i in range(105)
+    ]
+    incident_store.add_all(incidents)
+    await incident_store.commit()
+
+    page1, total1 = await list_incidents(incident_store, owner.id)
+    assert total1 == 105
+    assert len(page1) == 20
+    assert page1[0].opened_at.replace(tzinfo=UTC) == now
+
+    page2, total2 = await list_incidents(incident_store, owner.id, page=2)
+    assert total2 == 105
+    assert len(page2) == 20
+    assert page2[0].opened_at.replace(tzinfo=UTC) == now - timedelta(minutes=20)
+
+    clamped, total3 = await list_incidents(incident_store, owner.id, page_size=150)
+    assert total3 == 105
+    assert len(clamped) == 100

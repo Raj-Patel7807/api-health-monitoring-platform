@@ -209,3 +209,68 @@ async def test_get_or_generate_ai_analysis_service() -> None:
         assert analysis_forced.id == analysis.id
 
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_ai_service_defaults_and_force_without_existing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify default flags when no check result exists and force=True with no prior analysis."""
+    from app.modules.ai import service as ai_service
+
+    captured: list[IncidentAnalysisContext] = []
+    real_provider = DeterministicRuleAIProvider()
+
+    class CapturingProvider:
+        def analyze(self, ctx: IncidentAnalysisContext):
+            captured.append(ctx)
+            return real_provider.analyze(ctx)
+
+    monkeypatch.setattr(ai_service, "get_ai_provider", CapturingProvider)
+
+    engine = create_async_engine(_SQLITE_URL, echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        mon_id, inc_id = uuid4(), uuid4()
+        async with session_factory() as session:
+            session.add(
+                Monitor(
+                    id=mon_id,
+                    team_id=uuid4(),
+                    name="No Results API",
+                    url="https://nores.example.com",
+                    enabled=True,
+                )
+            )
+            session.add(
+                Incident(
+                    id=inc_id,
+                    monitor_id=mon_id,
+                    status="open",
+                    failure_count=3,
+                    opened_at=datetime.now(UTC),
+                )
+            )
+            await session.commit()
+
+            # Calling with force=True when no existing record exists must create a new one,
+            # and calling with default force must pass False booleans when last_res is None.
+            analysis = await get_or_generate_ai_analysis(session, inc_id, force=True)
+            assert analysis is not None
+            assert len(captured) == 1
+            assert captured[0].http_status_code is None
+            assert captured[0].response_time_ms is None
+            assert captured[0].error_message is None
+            assert captured[0].is_timeout is False
+            assert captured[0].is_connection_error is False
+            assert captured[0].is_ssl_error is False
+
+            # Default force=False returns the cached record without invoking provider again.
+            cached = await get_or_generate_ai_analysis(session, inc_id)
+            assert cached is not None and cached.id == analysis.id
+            assert len(captured) == 1
+    finally:
+        await engine.dispose()
