@@ -7,6 +7,8 @@ POST /api/v1/auth/login                Exchange verified credentials for an acce
 POST /api/v1/auth/google               Exchange verified Google ID token for access + refresh pair.
 POST /api/v1/auth/verify-email         Confirm email address with token and receive JWT pair.
 POST /api/v1/auth/resend-verification  Request a fresh verification link.
+POST /api/v1/auth/forgot-password      Email password recovery instructions.
+POST /api/v1/auth/reset-password       Consume a reset link and replace the password.
 POST /api/v1/auth/refresh              Exchange a refresh token for a new access + refresh pair.
 GET  /api/v1/auth/me                   Return the profile of the authenticated user.
 PATCH /api/v1/auth/me                  Update name, email, or password.
@@ -18,7 +20,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,10 +28,11 @@ from app.auth.dependencies import get_current_user
 from app.auth.google import verify_google_id_token
 from app.auth.password import hash_password, verify_password
 from app.auth.schemas import (
+    AccountEmailRequest,
     GoogleAuthRequest,
     LoginRequest,
     RefreshRequest,
-    ResendVerificationRequest,
+    ResetPasswordRequest,
     SignupRequest,
     SignupResponse,
     TeamInResponse,
@@ -39,10 +42,12 @@ from app.auth.schemas import (
     VerifyEmailRequest,
 )
 from app.auth.tokens import (
+    PASSWORD_RESET_MINUTES,
     create_access_token,
     create_email_verification_token,
     create_refresh_token,
     decode_email_verification_token,
+    decode_password_reset_token,
     decode_refresh_token,
 )
 from app.core.config import get_settings
@@ -61,7 +66,7 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 def _make_token_pair(user: User) -> TokenResponse:
     """Build an access + refresh token pair for *user*."""
-    payload = {"sub": str(user.id)}
+    payload = {"sub": str(user.id), "pwdv": user.password_version or 0}
     return TokenResponse(
         access_token=create_access_token(payload),
         refresh_token=create_refresh_token(payload),
@@ -189,7 +194,9 @@ async def verify_email(
     return _make_token_pair(user)
 
 
-async def _acquire_resend_cooldown(email: str, cooldown_seconds: int = 60) -> bool:
+async def _acquire_resend_cooldown(
+    email: str, cooldown_seconds: int = 60, *, purpose: str = "resend_verification"
+) -> bool:
     """Acquire a cooldown lock for resend verification using Redis.
 
     Returns True if the request is permitted (no cooldown active), False if rate-limited.
@@ -200,13 +207,13 @@ async def _acquire_resend_cooldown(email: str, cooldown_seconds: int = 60) -> bo
         import redis.asyncio as aioredis
 
         client = aioredis.from_url(
-            settings.redis_url,
+            settings.celery_redis_url,
             decode_responses=True,
             socket_timeout=2.0,
             socket_connect_timeout=2.0,
         )
         try:
-            key = f"ratelimit:resend_verification:{email.strip().lower()}"
+            key = f"ratelimit:{purpose}:{email.strip().lower()}"
             acquired = await client.set(key, "1", ex=cooldown_seconds, nx=True)
             return bool(acquired)
         finally:
@@ -222,7 +229,7 @@ async def _acquire_resend_cooldown(email: str, cooldown_seconds: int = 60) -> bo
 
 @router.post("/resend-verification")
 async def resend_verification(
-    body: ResendVerificationRequest,
+    body: AccountEmailRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, str]:
     """Request a new verification email for an unverified account."""
@@ -248,6 +255,64 @@ async def resend_verification(
             "If an unverified account with this email exists, a verification link has been sent."
         )
     }
+
+
+@router.post("/forgot-password", status_code=202)
+async def forgot_password(body: AccountEmailRequest) -> dict[str, str]:
+    # Look up the address in the worker so the response is identical for every account state.
+    if await _acquire_resend_cooldown(body.email, purpose="password_reset"):
+        from kombu.exceptions import OperationalError  # type: ignore[import-untyped]
+
+        from app.workers.tasks import send_password_reset_email
+
+        try:
+            send_password_reset_email.apply_async(
+                args=[body.email], expires=PASSWORD_RESET_MINUTES * 60
+            )
+        except OperationalError:
+            raise HTTPException(
+                status_code=503, detail="Email is temporarily unavailable."
+            ) from None
+    return {"message": "If this email is registered, check your inbox for the next step."}
+
+
+@router.post("/reset-password", status_code=204)
+async def reset_password(
+    body: ResetPasswordRequest, db: Annotated[AsyncSession, Depends(get_db)]
+) -> None:
+    if not body.new_password.strip() or body.new_password != body.confirm_password:
+        raise HTTPException(status_code=422, detail="Enter two matching, non-blank passwords.")
+    invalid_link = HTTPException(
+        status_code=400, detail="This reset link is invalid or has expired."
+    )
+    try:
+        claims = decode_password_reset_token(body.token)
+        user_id = uuid.UUID(claims["sub"])
+        version = claims["pwdv"]
+        email = claims["email"]
+    except (HTTPException, KeyError, TypeError, ValueError):
+        raise invalid_link from None
+
+    # Checking and incrementing the version in the same write consumes the link exactly once.
+    changed = await db.scalar(
+        update(User)
+        .where(
+            User.id == user_id,
+            User.email == email,
+            User.is_active.is_(True),
+            User.password_hash.is_not(None),
+            User.password_version == version,
+        )
+        .values(
+            password_hash=hash_password(body.new_password),
+            password_version=User.password_version + 1,
+            is_email_verified=True,
+            email_verified_at=func.coalesce(User.email_verified_at, datetime.now(UTC)),
+        )
+        .returning(User.id)
+    )
+    if changed is None:
+        raise invalid_link
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -408,6 +473,9 @@ async def refresh(
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found.")
 
+    if payload.get("pwdv", 0) != (user.password_version or 0):
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+
     if not user.is_email_verified:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Email is not verified."
@@ -479,6 +547,7 @@ async def update_me(
                     detail="Incorrect current password.",
                 )
         current_user.password_hash = hash_password(body.new_password)
+        current_user.password_version = (current_user.password_version or 0) + 1
     elif body.current_password is not None:
         if current_user.password_hash is None or not verify_password(
             body.current_password, current_user.password_hash

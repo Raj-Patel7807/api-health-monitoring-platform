@@ -8,7 +8,7 @@ PostgreSQL 16 is the single durable source of truth. Schema versioning is manage
 
 The production database schema comprises the following core entities:
 
-1. **`users`**: User identities with secure bcrypt password hashes and email authentication.
+1. **`users`**: User identities with secure bcrypt password hashes and email authentication. Migration 0009 adds `password_version`, initially zero for existing accounts. A password reset atomically increments this version to invalidate earlier links and sessions.
 2. **`teams`**: Multi-tenant organizations.
 3. **`team_memberships`**: RBAC role bindings (`admin`, `operator`, `read_only`) associating users to teams.
 4. **`monitors`**: Health check configurations (target URL, HTTP method, intervals, timeouts, failure/recovery thresholds, exponential backoff, soft delete).

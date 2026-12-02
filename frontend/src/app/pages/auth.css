@@ -103,6 +103,13 @@
     font-size: 0.875rem;
 }
 
+.auth-recovery-link {
+    align-self: flex-end;
+    color: var(--clr-accent);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
 .auth-footer {
     margin: var(--space-6) 0 0;
     text-align: center;

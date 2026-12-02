@@ -24,6 +24,9 @@ Use local, test, staging, and production environments. `.env.example` files cont
 
 ## Gmail delivery on Vercel
 
+For password recovery, apply Alembic migration `0009` before deploying the API and worker. The notifications worker uses the same `JWT_SECRET_KEY` as the API to sign reset links, the configured `FRONTEND_URL` for the link destination, and the existing Gmail sender.
+
+
 PulseWatch sends verification emails and incident alerts from one operator-authorized Gmail mailbox over HTTPS. Channel recipients can use any email provider. Signing in to PulseWatch with Google grants no access to a user's mailbox.
 
 1. In Google Cloud, enable the Gmail API, configure the OAuth consent screen, and create a **Web application** OAuth client for the sender. For setup with Google's OAuth Playground, register `https://developers.google.com/oauthplayground` as an authorized redirect URI on that client.

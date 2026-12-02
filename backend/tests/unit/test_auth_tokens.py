@@ -127,3 +127,20 @@ def test_email_verification_token_cannot_be_used_as_access_or_refresh() -> None:
     with pytest.raises(HTTPException) as exc2:
         decode_refresh_token(token)
     assert exc2.value.status_code == 401
+
+
+def test_only_unexpired_reset_tokens_can_be_used_for_recovery(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    import app.auth.tokens as tokens
+
+    issued = datetime.now(UTC) - timedelta(hours=1)
+    with monkeypatch.context() as clock:
+        clock.setattr(tokens, "_now_utc", lambda: issued)
+        expired = tokens.create_password_reset_token("user-id", "account@example.com", 2)
+    with pytest.raises(HTTPException):
+        tokens.decode_password_reset_token(expired)
+    token = tokens.create_password_reset_token("user-id", "account@example.com", 2)
+    assert tokens.decode_password_reset_token(token)["pwdv"] == 2
+    with pytest.raises(HTTPException):
+        tokens.decode_access_token(token)

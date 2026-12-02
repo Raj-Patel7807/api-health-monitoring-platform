@@ -19,6 +19,22 @@ _TOKEN_TYPE_CLAIM = "type"
 _ACCESS = "access"
 _REFRESH = "refresh"
 _EMAIL_VERIFICATION = "email_verification"
+PASSWORD_RESET_MINUTES = 30
+
+
+def create_password_reset_token(user_id: str, email: str, version: int) -> str:
+    return _build_token(
+        {"sub": user_id, "email": email, "pwdv": version},
+        "password_reset",
+        timedelta(minutes=PASSWORD_RESET_MINUTES),
+    )
+
+
+def decode_password_reset_token(token: str) -> dict[str, Any]:
+    payload = _decode_raw(token)
+    if payload.get("type") != "password_reset":
+        raise HTTPException(status_code=400, detail="Invalid or expired reset link.")
+    return payload
 
 
 def _now_utc() -> datetime:

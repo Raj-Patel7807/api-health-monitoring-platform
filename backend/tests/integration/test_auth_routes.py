@@ -5,7 +5,9 @@ async SQLite in-memory DB so they run without a live PostgreSQL.
 """
 
 from collections.abc import AsyncGenerator, Generator
-from unittest.mock import patch
+from contextlib import nullcontext
+from unittest.mock import AsyncMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import pytest_asyncio
@@ -371,3 +373,125 @@ async def test_blank_signup_password_returns_a_serializable_validation_error(
     assert error["code"] == "VALIDATION_ERROR"
     assert error["details"][0]["input"] == "[REDACTED]"
     assert "blank" in error["details"][0]["msg"]
+
+
+async def test_recover_password_from_emailed_link(client: AsyncClient) -> None:
+    from app.workers.tasks import send_password_reset_email
+
+    email = "recover@example.com"
+    unknown = "unknown-recovery@example.com"
+    old_session = await _signup_and_verify(
+        client, {**_SIGNUP_PAYLOAD, "email": email, "team_name": "Recovery Team"}
+    )
+    with (
+        patch(
+            "app.auth.router._acquire_resend_cooldown", new_callable=AsyncMock, return_value=True
+        ),
+        patch.object(send_password_reset_email, "apply_async") as enqueue,
+    ):
+        known_response = await client.post("/api/v1/auth/forgot-password", json={"email": email})
+        unknown_response = await client.post(
+            "/api/v1/auth/forgot-password", json={"email": unknown}
+        )
+        assert known_response.status_code == unknown_response.status_code == 202
+        assert known_response.json() == unknown_response.json()
+        assert enqueue.call_args_list[0].kwargs["args"] == [email]
+
+    async with _TestSessionFactory() as db:
+
+        def deliver(session):
+            with (
+                patch("app.workers.tasks.get_db_session", return_value=nullcontext(session)),
+                patch("app.services.email_sender.send_email") as send,
+            ):
+                send_password_reset_email.run(unknown)
+                send.assert_not_called()
+                send_password_reset_email.run(email)
+                send.assert_called_once()
+                recipient, _, message = send.call_args.args
+                assert recipient == email
+                link = next(line for line in message.splitlines() if "/reset-password#" in line)
+                return parse_qs(urlsplit(link).fragment)["token"][0]
+
+        token = await db.run_sync(deliver)
+
+    path = "/api/v1/auth/reset-password"
+    body = {
+        "token": token,
+        "new_password": "replacement-pass",
+        "confirm_password": "replacement-pass",
+    }
+    mismatch = await client.post(path, json={**body, "confirm_password": "different-pass"})
+    assert mismatch.status_code == 422
+    short = await client.post(path, json={**body, "new_password": "short"})
+    assert short.status_code == 422
+    assert short.json()["error"]["details"][0]["input"] == "[REDACTED]"
+    wrong_purpose = await client.post(path, json={**body, "token": old_session["access_token"]})
+    assert wrong_purpose.status_code == 400
+    assert (await client.post(path, json=body)).status_code == 204
+    assert (await client.post(path, json=body)).status_code == 400
+    assert (
+        await client.post("/api/v1/auth/login", json={"email": email, "password": "password123"})
+    ).status_code == 401
+    assert (
+        await client.get(
+            "/api/v1/auth/me", headers={"Authorization": "Bearer " + old_session["access_token"]}
+        )
+    ).status_code == 401
+    assert (
+        await client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": old_session["refresh_token"]}
+        )
+    ).status_code == 401
+    assert (
+        await client.post(
+            "/api/v1/auth/login", json={"email": email, "password": body["new_password"]}
+        )
+    ).status_code == 200
+
+
+async def test_google_only_recovery_gives_sign_in_guidance(client: AsyncClient) -> None:
+    from app.workers.tasks import send_password_reset_email
+
+    email = "recovery-google@example.com"
+    with patch(
+        "app.auth.router.verify_google_id_token",
+        return_value={
+            "email": email,
+            "email_verified": True,
+            "name": "Recovery User",
+            "sub": "recovery-google",
+        },
+    ):
+        assert (
+            await client.post("/api/v1/auth/google", json={"id_token": "test"})
+        ).status_code == 200
+
+    async with _TestSessionFactory() as db:
+
+        def deliver(session):
+            with (
+                patch("app.workers.tasks.get_db_session", return_value=nullcontext(session)),
+                patch("app.services.email_sender.send_email") as send,
+            ):
+                send_password_reset_email.run(email)
+                send.assert_called_once()
+                recipient, _, message = send.call_args.args
+                assert recipient == email and "Google sign-in" in message
+                assert "/reset-password" not in message
+
+        await db.run_sync(deliver)
+
+
+async def test_recovery_cooldown_suppresses_duplicate_email(client: AsyncClient) -> None:
+    with (
+        patch(
+            "app.auth.router._acquire_resend_cooldown", new_callable=AsyncMock, return_value=False
+        ),
+        patch("app.workers.tasks.send_password_reset_email.apply_async") as enqueue,
+    ):
+        response = await client.post(
+            "/api/v1/auth/forgot-password", json={"email": "cooldown@example.com"}
+        )
+        assert response.status_code == 202
+        enqueue.assert_not_called()

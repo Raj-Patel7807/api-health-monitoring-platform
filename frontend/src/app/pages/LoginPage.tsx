@@ -141,6 +141,14 @@ export function LoginPage() {
                         />
                     </div>
 
+                    <Link
+                        className="auth-recovery-link"
+                        to="/forgot-password"
+                        state={{ email }}
+                    >
+                        Forgot password?
+                    </Link>
+
                     {error && (
                         <div role="alert" className="auth-error-box">
                             <p className="auth-error">{error}</p>
