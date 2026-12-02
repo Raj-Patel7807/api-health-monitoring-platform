@@ -3,6 +3,7 @@ import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { SignupPage } from "./SignupPage";
+import PasswordRecoveryPage from "./PasswordRecoveryPage";
 import { LoginPage } from "./LoginPage";
 import { VerifyEmailPage } from "./VerifyEmailPage";
 import { getAccessToken } from "../../lib/auth";
@@ -19,6 +20,14 @@ function account(path: string) {
                 <Routes>
                     <Route path="/signup" element={<SignupPage />} />
                     <Route path="/verify-email" element={<VerifyEmailPage />} />
+                    <Route
+                        path="/forgot-password"
+                        element={<PasswordRecoveryPage />}
+                    />
+                    <Route
+                        path="/reset-password"
+                        element={<PasswordRecoveryPage />}
+                    />
                     <Route path="/login" element={<LoginPage />} />
                     <Route
                         path="/dashboard"
@@ -153,4 +162,62 @@ it("allows a new verification link after an expired one", async () => {
     fill("Email", "reader@example.com");
     click("Send Verification Link");
     expect(await screen.findByText("Check your inbox.")).toBeVisible();
+});
+
+it("opens recovery from sign-in and requests a link for the entered email", async () => {
+    const request = vi
+        .fn()
+        .mockResolvedValue(
+            Response.json(
+                { message: "Check your email for instructions." },
+                { status: 202 },
+            ),
+        );
+    vi.stubGlobal("fetch", request);
+    account("/login");
+    fill("Email", "member@example.com");
+    fireEvent.click(screen.getByRole("link", { name: "Forgot password?" }));
+    expect(screen.getByLabelText("Email")).toHaveValue("member@example.com");
+    click("Send reset link");
+    expect(await screen.findByRole("status")).toHaveTextContent(
+        "Check your email for instructions.",
+    );
+    expect(request.mock.calls[0][0]).toContain("/auth/forgot-password");
+});
+
+it("requires matching passwords before submitting the emailed token", async () => {
+    const request = vi
+        .fn()
+        .mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", request);
+    account("/reset-password#token=test-link");
+    fill("New password", "new-password");
+    fill("Confirm password", "different-password");
+    click("Reset password");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+        "Passwords do not match",
+    );
+    expect(request).not.toHaveBeenCalled();
+    fill("Confirm password", "new-password");
+    click("Reset password");
+    expect(
+        await screen.findByRole("heading", { name: "Password updated" }),
+    ).toBeVisible();
+    expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
+        token: "test-link",
+        new_password: "new-password",
+        confirm_password: "new-password",
+    });
+    fireEvent.click(screen.getByRole("link", { name: "Back to sign in" }));
+    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+});
+
+it("offers a new link when a recovery link is missing", () => {
+    account("/reset-password");
+    expect(
+        screen.getByRole("link", { name: "Request another reset link" }),
+    ).toHaveAttribute("href", "/forgot-password");
+    expect(
+        screen.queryByRole("button", { name: "Reset password" }),
+    ).not.toBeInTheDocument();
 });

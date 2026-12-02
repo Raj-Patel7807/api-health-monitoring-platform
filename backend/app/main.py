@@ -58,7 +58,7 @@ async def validation_error_handler(_: Request, exc: RequestValidationError) -> J
         # Pydantic may attach a ValueError object that JSONResponse cannot encode.
         cleaned.pop("ctx", None)
         loc = [str(x).lower() for x in err.get("loc", ())]
-        if any(k in loc for k in ("secret_value", "password", "token")):
+        if any(part == "secret_value" or "password" in part or "token" in part for part in loc):
             if "input" in cleaned:
                 cleaned["input"] = "[REDACTED]"
         elif isinstance(cleaned.get("input"), dict):

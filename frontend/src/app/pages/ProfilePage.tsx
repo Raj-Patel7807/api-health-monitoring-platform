@@ -115,7 +115,7 @@ export function ProfilePage() {
             return;
         }
 
-        if (newPassword.length < 8) {
+        if (Array.from(newPassword).length < 8) {
             const msg = "New password must be at least 8 characters.";
             setPasswordError(msg);
             addToast(msg, "error");

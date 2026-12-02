@@ -12,13 +12,11 @@ from app.db.base import Base, DateTimeUTC
 
 class ChannelType(enum.StrEnum):
     slack = "slack"
-    discord = "discord"
     email = "email"
-    webhook = "webhook"
 
 
 class NotificationChannel(Base):
-    """A notification target (Slack, Discord, email, or webhook) owned by a team.
+    """A team notification target. Historical deliveries retain their original type.
 
     ``monitor_id=None`` means the channel applies to the whole team.
     The raw secret is **never** stored in plaintext — only AES-256-GCM encrypted
@@ -31,7 +29,8 @@ class NotificationChannel(Base):
     team_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     monitor_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
     type: Mapped[str] = mapped_column(
-        Enum(ChannelType, name="channel_type", create_type=False),
+        # PostgreSQL retains retired values for incident delivery history.
+        Enum("slack", "discord", "email", "webhook", name="channel_type", create_type=False),
         nullable=False,
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)

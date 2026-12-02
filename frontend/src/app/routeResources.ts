@@ -38,6 +38,7 @@ export const routes = {
         import("./pages/LoginPage").then((m) => ({ default: m.LoginPage })),
     signup: () =>
         import("./pages/SignupPage").then((m) => ({ default: m.SignupPage })),
+    recovery: () => import("./pages/PasswordRecoveryPage"),
     verify: () =>
         import("./pages/VerifyEmailPage").then((m) => ({
             default: m.VerifyEmailPage,
@@ -86,6 +87,8 @@ export const routes = {
 
 const entries = [
     ["/login", "login"],
+    ["/forgot-password", "recovery"],
+    ["/reset-password", "recovery"],
     ["/signup", "signup"],
     ["/verify-email", "verify"],
     ["/dashboard", "dashboard"],
@@ -101,7 +104,7 @@ const entries = [
     ["/members", "members"],
     ["/profile", "profile"],
 ] as const;
-const publicRoutes = new Set(["login", "signup", "verify"]);
+const publicRoutes = new Set(["login", "signup", "verify", "recovery"]);
 
 export async function warmRoute(
     url: URL,

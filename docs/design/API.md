@@ -25,11 +25,11 @@ this file **in the same PR** as any endpoint change.
 
 ### Authentication ✅
 Send `Authorization: Bearer <access_token>` on every endpoint except
-`POST /auth/signup`, `POST /auth/login` and `POST /auth/refresh`.
+the public sign-in, registration, email verification, password recovery, and token refresh endpoints.
 
 - Access token lifetime: 15 minutes. Refresh token lifetime: 7 days.
 - A refresh token cannot be used as an access token (and vice versa) → 401.
-- The token carries only the user id. **The role is looked up on every request**, so a role change takes effect immediately.
+- Session tokens carry the user ID and password version. **The role is looked up on every request**, so a role change takes effect immediately.
 - Missing `Authorization` header: FastAPI returns 401 or 403 depending on its version.
   Frontend rule: treat any 401 as "try refresh once, then go to login".
 
@@ -157,6 +157,13 @@ to prevent user/email enumeration.
 ```
 Errors: `422` validation.
 
+### Password recovery
+
+From sign-in, **Forgot password?** opens the recovery form. Both endpoints are public.
+
+- `POST /auth/forgot-password` accepts `email` and returns the same `202` acknowledgement for all addresses. The notifications worker emails active password accounts a 30-minute reset link. Google-only accounts receive Google sign-in instructions. Repeated requests for an address are limited to one per minute.
+- `POST /auth/reset-password` accepts `token`, `new_password`, and `confirm_password`. Both passwords must match and follow the registration password rules. A successful reset verifies mailbox ownership, invalidates outstanding reset links and existing sessions, and returns `204`. Invalid, expired, and used links return `400`.
+
 ### `POST /auth/refresh` ✅
 ```json
 // Request
@@ -241,7 +248,7 @@ in the RBAC matrix at the end of this file.
 | Field | Allowed values |
 |---|---|
 | result `status` | `healthy`, `failing`, `degraded` |
-| channel `type` | `slack`, `discord`, `email`, `webhook` |
+| channel `type` | `slack`, `email` |
 | incident `status` | `open`, `resolved` |
 | delivery `event_type` | `opened`, `resolved` |
 | delivery `status` | `pending`, `sent`, `failed` |
@@ -273,6 +280,8 @@ Errors: `404` monitor not found.
 
 ### Notification channels
 
+Active channels support Slack and Email. New Discord and generic webhook channels receive HTTP 422. Existing retired channels are excluded from management and alert routing. Previous deliveries retain their original channel type in incident history.
+
 Channel object (returned by every channel endpoint):
 ```json
 { "id": "uuid", "type": "slack", "name": "Team Alerts",
@@ -290,8 +299,6 @@ What `secret_value` holds per type:
 | `type` | `secret_value` | Validation |
 |---|---|---|
 | `slack` | Incoming webhook URL | `https://hooks.slack.com/...` |
-| `discord` | Webhook URL | `https://discord.com/api/webhooks/...` |
-| `webhook` | Target URL | `https://` only; reject localhost and private IP ranges (SSRF) |
 | `email` | Recipient email address | Valid email |
 
 `configuration` is an optional object for non-secret options. No keys are

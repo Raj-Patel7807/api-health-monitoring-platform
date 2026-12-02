@@ -122,7 +122,21 @@ describe("ProfilePage (US-01, US-19, Issue #77)", () => {
         const newPwdInput = screen.getByLabelText("New Password");
         const confirmPwdInput = screen.getByLabelText("Confirm New Password");
 
-        // Test mismatch validation
+        fireEvent.change(currentPwdInput, {
+            target: { value: "oldpassword123" },
+        });
+        fireEvent.change(newPwdInput, { target: { value: "😀😀😀😀" } });
+        fireEvent.change(confirmPwdInput, {
+            target: { value: "😀😀😀😀" },
+        });
+        fireEvent.click(
+            screen.getByRole("button", { name: "Change Password" }),
+        );
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "New password must be at least 8 characters.",
+        );
+        expect(updateSpy).not.toHaveBeenCalled();
+
         fireEvent.change(currentPwdInput, {
             target: { value: "oldpassword123" },
         });
@@ -130,7 +144,6 @@ describe("ProfilePage (US-01, US-19, Issue #77)", () => {
         fireEvent.change(confirmPwdInput, {
             target: { value: "mismatchpass" },
         });
-
         fireEvent.click(
             screen.getByRole("button", { name: "Change Password" }),
         );
@@ -140,7 +153,6 @@ describe("ProfilePage (US-01, US-19, Issue #77)", () => {
         );
         expect(updateSpy).not.toHaveBeenCalled();
 
-        // Fix mismatch and submit
         fireEvent.change(confirmPwdInput, {
             target: { value: "newpassword123" },
         });

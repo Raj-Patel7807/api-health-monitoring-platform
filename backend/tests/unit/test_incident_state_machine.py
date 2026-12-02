@@ -391,3 +391,35 @@ def test_recovery_threshold_three_progression_and_reset(db_session: Session) -> 
     assert res3.recovery_count == 3
     assert res3.status == IncidentStatus.RESOLVED
     assert res3.resolved_at is not None
+
+
+def test_derive_state_without_monitor_and_recovery_threshold_clamped(
+    db_session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Verify derive_incident_state(inc, None), monitor.consecutive_successes>0, and clamp >= 1."""
+    inc = Incident(status=IncidentStatus.OPEN, recovery_count=0)
+    assert derive_incident_state(inc, None) == "failing"
+
+    mon = _create_test_monitor(db_session, recovery_threshold=0)
+    mon.consecutive_successes = 1
+    assert derive_incident_state(inc, mon) == "recovering"
+
+    # A failure when recovery_count == 0 must not emit the recovery-reset warning
+    open_inc = Incident(
+        id=uuid4(),
+        monitor_id=mon.id,
+        status=IncidentStatus.OPEN,
+        opened_at=datetime.now(UTC),
+        failure_count=3,
+        recovery_count=0,
+    )
+    db_session.add(open_inc)
+    db_session.commit()
+    with caplog.at_level("WARNING"):
+        process_incident_state_transition(db_session, mon, is_healthy=False)
+    assert "recovery reset to 0" not in caplog.text
+
+    # recovery_threshold=0 clamps to 1, so one healthy check resolves instead of 0
+    resolved = process_incident_state_transition(db_session, mon, is_healthy=True)
+    assert resolved is not None
+    assert resolved.status == IncidentStatus.RESOLVED

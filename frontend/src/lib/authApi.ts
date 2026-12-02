@@ -194,6 +194,40 @@ export async function resendVerification(email: string): Promise<string> {
     return data.message ?? "Verification email sent.";
 }
 
+export async function requestPasswordReset(email: string): Promise<string> {
+    const response = await postJson("/api/v1/auth/forgot-password", { email });
+    if (!response.ok)
+        throw new Error(
+            await extractErrorMessage(
+                response,
+                "Could not request a reset link.",
+            ),
+        );
+    const data = await readAuthReply(response);
+    if (typeof data.message !== "string") throw new Error(invalidReply);
+    return data.message;
+}
+
+export async function resetPassword(
+    token: string,
+    password: string,
+    confirmation: string,
+): Promise<void> {
+    const response = await postJson("/api/v1/auth/reset-password", {
+        token,
+        new_password: password,
+        confirm_password: confirmation,
+    });
+    if (!response.ok)
+        throw new Error(
+            await extractErrorMessage(
+                response,
+                "Could not reset your password.",
+            ),
+        );
+    if (response.status !== 204) throw new Error(invalidReply);
+}
+
 export async function getMe(): Promise<UserProfile> {
     const response = await authenticatedFetch(`${apiBase}${ME_PATH}`, {
         method: "GET",

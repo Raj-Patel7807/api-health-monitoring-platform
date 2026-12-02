@@ -745,3 +745,108 @@ def test_large_response_closes_after_one_excerpt():
         result = execute_http_check(MONITOR_URL, "GET", 200, 5, USER_AGENT, MONITOR_ID)
     assert result.body_excerpt == "x" * 500
     assert closed == [True]
+
+
+def test_check_result_defaults_and_response_time_ms_calculation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify CheckResult defaults and millisecond latency math across all outcome paths."""
+    blank = CheckResult(monitor_id=MONITOR_ID, status="healthy")
+    assert blank.response_time_ms == 0
+    assert blank.body_excerpt is None
+    assert blank.consecutive_failures == 0
+    assert blank.consecutive_successes == 0
+
+    # Blocked target branch
+    monkeypatch.setattr(
+        "app.modules.monitors.checker.time.perf_counter", MagicMock(side_effect=[1.0, 1.25])
+    )
+    blocked = execute_http_check("http://127.0.0.1/x", "GET", 200, 5, USER_AGENT, MONITOR_ID)
+    assert blocked.response_time_ms == 250
+
+    # Healthy 200 branch (body_excerpt remains None even on identity encoding)
+    monkeypatch.setattr(
+        "app.modules.monitors.checker.time.perf_counter", MagicMock(side_effect=[2.0, 2.375])
+    )
+    with patch("app.modules.monitors.checker.httpx.Client") as cls:
+        cls.return_value.__enter__.return_value.stream.return_value.__enter__.return_value = (
+            httpx.Response(200, stream=httpx.ByteStream(b"ok"))
+        )
+        ok_res = execute_http_check(MONITOR_URL, "GET", 200, 5, USER_AGENT, MONITOR_ID)
+    assert ok_res.response_time_ms == 375
+    assert ok_res.body_excerpt is None
+
+    # Timeout branch
+    monkeypatch.setattr(
+        "app.modules.monitors.checker.time.perf_counter", MagicMock(side_effect=[3.0, 3.25])
+    )
+    with patch("app.modules.monitors.checker.httpx.Client") as cls:
+        cls.return_value.__enter__.return_value.stream.side_effect = httpx.ReadTimeout(
+            "t", request=MagicMock()
+        )
+        to_res = execute_http_check(MONITOR_URL, "GET", 200, 5, USER_AGENT, MONITOR_ID)
+    assert to_res.response_time_ms == 250
+
+    # ConnectError branch
+    monkeypatch.setattr(
+        "app.modules.monitors.checker.time.perf_counter", MagicMock(side_effect=[4.0, 4.125])
+    )
+    with patch("app.modules.monitors.checker.httpx.Client") as cls:
+        cls.return_value.__enter__.return_value.stream.side_effect = httpx.ConnectError("refused")
+        conn_res = execute_http_check(MONITOR_URL, "GET", 200, 5, USER_AGENT, MONITOR_ID)
+    assert conn_res.response_time_ms == 125
+
+    # Generic RequestError branch
+    monkeypatch.setattr(
+        "app.modules.monitors.checker.time.perf_counter", MagicMock(side_effect=[5.0, 5.5])
+    )
+    with patch("app.modules.monitors.checker.httpx.Client") as cls:
+        cls.return_value.__enter__.return_value.stream.side_effect = httpx.ProxyError("proxy")
+        req_res = execute_http_check(MONITOR_URL, "GET", 200, 5, USER_AGENT, MONITOR_ID)
+    assert req_res.response_time_ms == 500
+
+
+def test_is_public_target_ports_and_malformed_url() -> None:
+    """Verify default port selection (80 vs 443) and ValueError handling in is_public_target."""
+    from app.modules.monitors.checker import is_public_target
+
+    ports: list[int] = []
+
+    def fake_dns(host: str, port: int, type: int = 0):
+        ports.append(port)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    with patch("app.modules.monitors.checker.socket.getaddrinfo", side_effect=fake_dns):
+        assert is_public_target("http://example.com/health") is True
+        assert is_public_target("https://example.com/health") is True
+    assert ports == [80, 443]
+    assert is_public_target("http://[::1") is False
+
+
+def test_checker_skips_compressed_excerpt_and_passes_is_healthy_to_backoff_and_incidents(
+    db_session: Session, base_monitor: Monitor
+) -> None:
+    """Verify compressed responses skip excerpt, and failing check triggers backoff & incident."""
+    import gzip
+
+    base_monitor.failure_threshold = 1
+    db_session.commit()
+
+    resp = httpx.Response(
+        500, headers={"Content-Encoding": "gzip"}, content=gzip.compress(b"compressed")
+    )
+    with patch("app.modules.monitors.checker.httpx.Client") as cls:
+        cls.return_value.__enter__.return_value.stream.return_value.__enter__.return_value = resp
+        res = check_monitor_by_id(str(base_monitor.id), db_session=db_session)
+
+    assert res is not None
+    assert res.status == "failing"
+    assert res.body_excerpt is None
+    db_session.refresh(base_monitor)
+    assert base_monitor.backoff_until is not None
+
+    from app.modules.incidents.models import Incident
+
+    inc = db_session.query(Incident).filter(Incident.monitor_id == base_monitor.id).one_or_none()
+    assert inc is not None
+    assert inc.status == "open"

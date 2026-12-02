@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import smtplib
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -139,7 +138,7 @@ def send_alert_task(self: Task, delivery_id: str) -> str:
     from app.modules.alerts.models import AlertDelivery
     from app.modules.alerts.models import DeliveryStatus as AlertDeliveryStatus
     from app.modules.alerts.senders import AlertMessage, AlertSendError, get_sender
-    from app.modules.channels.models import NotificationChannel
+    from app.modules.channels.models import ChannelType, NotificationChannel
     from app.modules.incidents.models import Incident
     from app.modules.monitors.models import Monitor
     from app.modules.results.models import HealthCheckResult
@@ -172,6 +171,12 @@ def send_alert_task(self: Task, delivery_id: str) -> str:
             )
             delivery.status = AlertDeliveryStatus.FAILED
             delivery.error_message = "Incident or channel not found."
+            session.commit()
+            return delivery_id
+
+        if channel.type not in tuple(ChannelType):
+            delivery.status = AlertDeliveryStatus.FAILED
+            delivery.error_message = "This notification channel type has been retired."
             session.commit()
             return delivery_id
 
@@ -262,15 +267,6 @@ def recover_alert_deliveries() -> None:
         publish_pending_deliveries(session, AlertDelivery.created_at < now - timedelta(seconds=30))
 
 
-TRANSIENT_SMTP_ERRORS = (
-    smtplib.SMTPConnectError,
-    smtplib.SMTPServerDisconnected,
-    ConnectionError,
-    TimeoutError,
-    OSError,
-)
-
-
 @celery_app.task(  # type: ignore[misc]
     bind=True,
     name="app.workers.tasks.send_verification_email",
@@ -280,13 +276,13 @@ TRANSIENT_SMTP_ERRORS = (
 def send_verification_email(
     self: Task, email: str, token: str, full_name: str | None = None
 ) -> bool:
-    """Send an account email verification link via SMTP.
+    """Send an account email verification link via the Gmail API.
 
     Retries up to 3 times on transient connection/network errors with 60s delay.
     Does not retry permanent authentication or protocol errors.
     """
     from app.core.config import get_settings
-    from app.services.email_sender import send_email
+    from app.services.email_sender import TemporaryEmailDeliveryError, send_email
 
     settings = get_settings()
     name = full_name or "there"
@@ -307,38 +303,37 @@ def send_verification_email(
         send_email(email, subject, body)
         logger.info("Verification email sent to %s", email)
         return True
-    except smtplib.SMTPAuthenticationError as exc:
-        logger.error(
-            "Permanent SMTP authentication error sending verification email to %s: %s",
-            email,
-            exc,
-        )
-        raise
-    except smtplib.SMTPResponseException as exc:
-        if 400 <= exc.smtp_code < 500 or (
-            isinstance(exc, smtplib.SMTPConnectError) and exc.smtp_code < 400
-        ):
-            logger.warning(
-                "Transient SMTP error (%s) sending verification email to %s: %s; retrying",
-                exc.smtp_code,
-                email,
-                exc,
-            )
-            raise self.retry(exc=exc, countdown=60) from exc
-        logger.error(
-            "Permanent SMTP error (%s) sending verification email to %s: %s",
-            exc.smtp_code,
-            email,
-            exc,
-        )
-        raise
-    except TRANSIENT_SMTP_ERRORS as exc:
-        logger.warning(
-            "Transient network error sending verification email to %s: %s; retrying",
-            email,
-            exc,
-        )
+    except TemporaryEmailDeliveryError as exc:
         raise self.retry(exc=exc, countdown=60) from exc
-    except Exception as exc:
-        logger.error("Failed to send verification email to %s: %s", email, exc)
-        raise
+
+
+@celery_app.task(bind=True, name="app.workers.tasks.send_password_reset_email", max_retries=3)
+def send_password_reset_email(self: Task, email: str) -> None:
+    from app.auth.tokens import PASSWORD_RESET_MINUTES, create_password_reset_token
+    from app.core.config import get_settings
+    from app.db.models import User
+    from app.services.email_sender import TemporaryEmailDeliveryError, send_email
+
+    frontend = get_settings().frontend_url.rstrip("/")
+    with get_db_session() as session:
+        user = session.scalar(select(User).where(User.email == email, User.is_active.is_(True)))
+        if user is None:
+            return
+        recipient = user.email
+        if user.password_hash is None:
+            body = (
+                "Your PulseWatch account uses Google sign-in. "
+                f"Continue with Google at {frontend}/login"
+            )
+        else:
+            token = create_password_reset_token(str(user.id), user.email, user.password_version)
+            body = (
+                "Choose a new PulseWatch password using the link below "
+                f"within {PASSWORD_RESET_MINUTES} minutes.\n\n"
+                f"{frontend}/reset-password#token={token}\n\n"
+                "If you didn't request this email, you can ignore it."
+            )
+    try:
+        send_email(recipient, "PulseWatch password recovery", body)
+    except TemporaryEmailDeliveryError as exc:
+        raise self.retry(exc=exc, countdown=60) from exc

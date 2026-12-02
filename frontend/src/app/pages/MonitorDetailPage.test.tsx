@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+    within,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -40,6 +46,7 @@ function openMonitor(request: typeof fetch) {
             </MemoryRouter>
         </QueryClientProvider>,
     );
+    return { client };
 }
 
 afterEach(() => {
@@ -120,4 +127,56 @@ it("makes a missing monitor distinguishable from a retryable outage", async () =
     openMonitor(vi.fn(async () => new Response(null, { status: 404 })));
     expect(await screen.findByText("Monitor not found")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+it("renders recent checks only once across monitor refresh errors and recovery", async () => {
+    mockAdminProfile();
+    let detailReads = 0;
+    const { client } = openMonitor(
+        vi.fn(async (target) => {
+            if (String(target).endsWith("/monitors/checkout")) {
+                detailReads++;
+                return detailReads === 2
+                    ? new Response(null, { status: 503 })
+                    : Response.json(testMonitor);
+            }
+            return Response.json({
+                items: [],
+                total: 0,
+                page: 1,
+                page_size: 20,
+            });
+        }),
+    );
+
+    expect(
+        await screen.findByRole("heading", { name: testMonitor.name }),
+    ).toBeVisible();
+    expect(
+        await screen.findByText("No scheduled checks have finished yet."),
+    ).toBeVisible();
+    expect(
+        screen.getAllByRole("region", { name: "Recent checks" }),
+    ).toHaveLength(1);
+
+    await client.invalidateQueries({ queryKey: ["monitor", "checkout"] });
+    expect(
+        await screen.findByText(/Could not refresh this monitor\./),
+    ).toBeVisible();
+    expect(
+        screen.getAllByRole("region", { name: "Recent checks" }),
+    ).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+        expect(
+            screen.queryByText(/Could not refresh this monitor\./),
+        ).toBeNull();
+    });
+    expect(
+        screen.getAllByRole("region", { name: "Recent checks" }),
+    ).toHaveLength(1);
+    expect(
+        screen.getAllByRole("heading", { name: "Check history" }),
+    ).toHaveLength(1);
 });
