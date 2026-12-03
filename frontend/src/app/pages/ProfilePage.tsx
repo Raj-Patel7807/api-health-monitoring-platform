@@ -1,9 +1,8 @@
 import { PasswordField } from "../components/PasswordField";
 import { ActionButton } from "../components/ActionButton";
 import { ErrorNotice, LoadingRows } from "../components/PageFeedback";
-import { pasteTrimmed } from "../inputFormatting";
-import { useState, useEffect, type FormEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { getMe, updateMe } from "../../lib/authApi";
 import { getSessionId } from "../../lib/auth";
@@ -12,7 +11,6 @@ import { useToast } from "../components/useToast";
 import "./profile.css";
 
 export function ProfilePage() {
-    const queryClient = useQueryClient();
     const sessionId = getSessionId();
     const { toasts, addToast, dismissToast } = useToast();
 
@@ -29,40 +27,11 @@ export function ProfilePage() {
         enabled: Boolean(sessionId),
     });
 
-    // Profile details edit form state
-    const [fullName, setFullName] = useState("");
-    const [email, setEmail] = useState("");
-
     // Password change form state
     const [currentPassword, setCurrentPassword] = useState("");
     const [newPassword, setNewPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
     const [passwordError, setPasswordError] = useState<string | null>(null);
-
-    // Sync input fields when user profile data loads
-    useEffect(() => {
-        if (user) {
-            setFullName(user.full_name);
-            setEmail(user.email);
-        }
-    }, [user]);
-
-    // Mutation: Update Name and Email
-    const updateProfileMutation = useMutation({
-        mutationFn: (payload: { full_name?: string; email?: string }) =>
-            updateMe(payload),
-        onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
-            addToast("Profile updated successfully.", "success");
-        },
-        onError: (err) => {
-            const message =
-                err instanceof Error
-                    ? err.message
-                    : "Could not update profile. Please try again.";
-            addToast(message, "error");
-        },
-    });
 
     // Mutation: Change Password
     const changePasswordMutation = useMutation({
@@ -86,23 +55,6 @@ export function ProfilePage() {
             addToast(message, "error");
         },
     });
-
-    const handleUpdateProfile = (e: FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        if (updateProfileMutation.isPending) return;
-        const trimmedName = fullName.trim();
-        const trimmedEmail = email.trim();
-
-        if (!trimmedName || !trimmedEmail) {
-            addToast("Name and email are required.", "error");
-            return;
-        }
-
-        updateProfileMutation.mutate({
-            full_name: trimmedName,
-            email: trimmedEmail,
-        });
-    };
 
     const handleChangePassword = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
@@ -231,67 +183,6 @@ export function ProfilePage() {
                                 </span>
                             </div>
                         </div>
-                    </section>
-
-                    {/* Edit Profile Form */}
-                    <section
-                        className="profile-card"
-                        aria-labelledby="edit-profile-heading"
-                    >
-                        <h2 id="edit-profile-heading">Edit Profile Details</h2>
-                        <form
-                            className="profile-form"
-                            onSubmit={handleUpdateProfile}
-                            data-testid="edit-profile-form"
-                        >
-                            <div className="profile-form-group">
-                                <label htmlFor="profile-fullname">
-                                    Full Name
-                                </label>
-                                <input
-                                    id="profile-fullname"
-                                    type="text"
-                                    className="profile-input"
-                                    value={fullName}
-                                    onChange={(e) =>
-                                        setFullName(e.target.value)
-                                    }
-                                    required
-                                    maxLength={150}
-                                    placeholder="Enter your full name"
-                                />
-                            </div>
-
-                            <div className="profile-form-group">
-                                <label htmlFor="profile-email-input">
-                                    Email Address
-                                </label>
-                                <input
-                                    id="profile-email-input"
-                                    type="email"
-                                    autoComplete="email"
-                                    onPaste={(event) =>
-                                        pasteTrimmed(event, setEmail)
-                                    }
-                                    className="profile-input"
-                                    value={email}
-                                    onChange={(e) => setEmail(e.target.value)}
-                                    required
-                                    placeholder="Enter your email"
-                                />
-                            </div>
-
-                            <ActionButton
-                                type="submit"
-                                className="profile-button"
-                                pending={updateProfileMutation.isPending}
-                                success={updateProfileMutation.isSuccess}
-                                failed={updateProfileMutation.isError}
-                                pendingLabel="Saving…"
-                            >
-                                Save Details
-                            </ActionButton>
-                        </form>
                     </section>
 
                     {/* Change Password Form */}
