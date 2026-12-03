@@ -1,44 +1,117 @@
 # PulseWatch
 
-A course project for monitoring API endpoints, recording health results, opening confirmed incidents, and sending useful alerts. It is a modular monolith: one FastAPI service, a React web app, PostgreSQL, Redis, and separate Celery worker processes.
+**Live App:** https://pulse-watch-psi.vercel.app
 
-Accounts, team roles, monitors, check history, incident tracking, the dashboard, and incident notifications are implemented. The platform also includes API documentation import (`api.md` or OpenAPI JSON/YAML) with SSRF-safe candidate extraction, and advisory AI-powered incident assistance with root-cause analysis and remediation steps.
+PulseWatch is an API health monitoring and incident tracking platform. It checks your endpoints on a schedule, records response times and status codes, opens incidents when something breaks, and sends alerts to your team.
 
-When you sign in, the browser remembers your session for that site. Reopening the same address in the same browser profile takes you to the dashboard. By default the app renews a 15-minute access token using a refresh token valid for seven days after sign-in or the last successful renewal. Choose **Log out** to end the session in that browser.
+---
 
-## Quick start
+## What It Does
 
-Install Docker with Compose and Python 3. From the repository root, generate independent local signing and encryption keys once, then start the stack. Keep the generated `.env` for subsequent starts. For an existing database, reuse its encryption and signing keys.
+- **Scheduled API Monitoring**: Check any HTTP/HTTPS endpoint on a custom interval (default: 30s) with configurable timeouts, expected status codes, and failure/recovery thresholds.
+- **Smart Incident Detection**: Avoids false alarms by opening an incident only after consecutive failures cross your threshold, then applying exponential backoff and auto-resolving on recovery.
+- **Live Dashboard & Check History**: See total, healthy, failing, and unknown monitors at a glance, with failing endpoints sorted to the top. Inspect latency charts (median & P95), status codes, and recent check logs per monitor.
+- **Import from API Docs**: Upload an `api.md` file or paste Markdown to automatically extract endpoints, review and edit them, and create monitors in bulk.
+- **AI Incident Assistance**: Get advisory root-cause explanations, investigation steps, and prevention tips for open incidents without affecting deterministic monitoring.
+- **Notification Channels**: Send alerts via Email, Slack, Discord, or custom Webhooks (with AES-256-GCM encrypted secrets and SSRF protection).
+- **Team & Role Management**: Invite team members and manage access with `admin`, `operator`, and `read_only` roles.
+
+---
+
+## How It Works (Architecture & Flow)
+
+PulseWatch is built as a **modular monolith** with separate background workers:
+
+```text
+React Web App ──▶ FastAPI API ──▶ PostgreSQL (data + pgvector)
+                       │
+                       ▼
+                     Redis ◀──▶ Celery Beat (scheduler) & Celery Workers
+                                  ├── monitoring queue (HTTP health checks)
+                                  ├── notifications queue (Email / Slack / Discord / Webhook)
+                                  └── ai queue (advisory incident analysis)
+```
+
+1. **Scheduling**: Celery Beat polls due monitors every 10 seconds and pushes check jobs to Redis.
+2. **Health Checks**: Celery workers run HTTP checks, save status codes and response times to PostgreSQL, and update monitor state.
+3. **Incidents & Alerts**: If a monitor fails `failure_threshold` times in a row (default: 3), an incident opens, exponential backoff starts, and alerts are queued to your configured channels. When the endpoint recovers, the incident auto-resolves.
+4. **AI Assistance (Advisory)**: When an incident opens, an async job generates a root-cause summary and investigation steps. Monitoring and incident status always stay deterministic.
+
+---
+
+## Project Structure
+
+```text
+├── backend/
+│   ├── app/
+│   │   ├── auth/            # Signup, login, JWT refresh, email verification
+│   │   ├── core/            # Config, encryption (AES-256-GCM), logging
+│   │   ├── db/              # SQLAlchemy models & session setup
+│   │   ├── modules/         # monitors, results, incidents, alerts, channels, dashboard, team, ai, importer
+│   │   └── workers/         # Celery app, Beat schedule, background tasks
+│   └── alembic/             # Database migrations
+├── frontend/
+│   └── src/
+│       ├── app/pages/       # Dashboard, Monitors, Incidents, Channels, Members, Profile, Auth
+│       └── lib/             # API clients, auth helpers, formatting
+├── docs/                    # design/, engineering/, planning/, requirements/
+├── scripts/                 # init_env.py for local key generation
+├── docker-compose.yml       # Postgres, Redis, Backend, Worker, Beat, Frontend
+└── vercel.json              # Same-origin routing for Vercel deployment
+```
+
+---
+
+## Tech Stack
+
+- **Frontend**: React, TypeScript, Vite, TanStack Query, React Router
+- **Backend**: FastAPI, Python 3.12, SQLAlchemy 2, Alembic, Pydantic
+- **Database**: PostgreSQL (with pgvector)
+- **Queue & Scheduling**: Redis, Celery Worker, Celery Beat
+- **Deployment & CI**: Docker Compose, Vercel, Aiven PostgreSQL, GitHub Actions, Playwright
+
+---
+
+## Quick Start (Docker)
+
+You need Docker with Compose and Python 3. From the repository root, generate your local keys once and start all services:
 
 ```bash
 python scripts/init_env.py
 docker compose up --build
 ```
 
-Open `http://localhost:5173`. The API health check is at `http://localhost:8000/health` and API documentation is at `http://localhost:8000/docs`.
+- **Web App**: `http://localhost:5173`
+- **API Health**: `http://localhost:8000/health`
+- **API Docs**: `http://localhost:8000/docs`
 
-For host-based development, copy the generated root `.env` to `backend/.env`, and install Node.js 22 and uv. Run `cd backend && uv sync` then `uv run uvicorn app.main:app --reload`, and `cd frontend && npm ci && npm run dev`.
+> Keep the generated `.env` file for future restarts so existing encrypted data stays readable.
 
-On Windows, when starting the backend without the development reloader, use `uv run uvicorn app.main:app --loop asyncio:SelectorEventLoop` so the PostgreSQL driver can use asynchronous connections.
+---
 
-## Deploy to Vercel
+## Local Development (Without Docker)
 
-Configure the Gmail sender mailbox for signup verification and incident email before deploying the worker. [Gmail setup for Vercel](docs/engineering/CONFIG.md#gmail-delivery-on-vercel)
+Copy the root `.env` to `backend/.env`, then start the backend and frontend separately (with PostgreSQL and Redis running):
 
-Link the repository root to one Vercel project. The root `vercel.json` routes the dashboard and API on the same domain. In the project's Production environment, set `DATABASE_URL` to the Aiven PostgreSQL URI using `postgresql+psycopg://`, and reuse the deployment's `ENCRYPTION_KEY` and `JWT_SECRET_KEY`. Enter these as server-side sensitive variables. The frontend build uses relative API URLs. For a new release with database changes, apply `alembic upgrade head` to the target database before promoting the release.
+```bash
+# Backend
+cd backend
+uv sync
+uv run uvicorn app.main:app --reload
 
-```powershell
-npx vercel login
-npx vercel link
-npx vercel deploy --prod
+# Frontend
+cd frontend
+npm ci
+npm run dev
 ```
 
-Check `/health`, open `/login` and sign in with an existing account. Set the Production `REDIS_URL` to the broker’s TCP connection URL for scheduled checks and alerts. The deployment runs one Celery worker and one Beat scheduler in `iad1`. When moving from a local stack, stop the local Beat scheduler at cutover so only one scheduler queues checks.
+On Windows, if running without `--reload`, start Uvicorn with `--loop asyncio:SelectorEventLoop` for async PostgreSQL support.
 
-If Vercel logs show `EncryptionConfigError: ENCRYPTION_KEY is not set`, set the production API's `ENCRYPTION_KEY` to the original key for its database. For a new installation, generate it privately from the backend directory with `uv run python -m app.core.crypto`. Set an independent `JWT_SECRET_KEY` of at least 32 characters. Keep both values server-side. A worker or Beat log referencing `localhost:6379` means the deployed daemon needs the hosted broker's TCP `REDIS_URL`. Set `FRONTEND_URL` to the public site origin so verification emails return users to the deployed app. Apply the environment settings in a new deployment. Verify a successful `/health` response, then sign up, follow the email link, and sign in.
+---
 
-## Checks
+## Running Checks & Tests
 
+**Backend:**
 ```bash
 cd backend
 uv run ruff format --check .
@@ -47,6 +120,7 @@ uv run mypy app
 uv run pytest tests/unit --cov=app --cov-fail-under=90
 ```
 
+**Frontend:**
 ```bash
 cd frontend
 npm run format:check
@@ -57,18 +131,24 @@ npm run build
 npm run perf:bundle
 ```
 
-New monitors default to a 30-second schedule and open an incident after three consecutive failures. The scheduler polls every 10 seconds. During normal operation, the next check stays on its planned schedule even if the previous probe took several seconds. Queue and network latency can shift individual completion times. Exponential backoff starts at confirmation. Existing monitor intervals are preserved.
+For end-to-end browser tests, run `npx playwright install chromium firefox webkit` and `npm run test:e2e` after building the frontend.
 
-For browser tests, run `npx playwright install chromium firefox webkit` and `npm run test:e2e` after the frontend build.
+For database integration tests, start PostgreSQL (with pgvector) and Redis, set `DATABASE_URL` and `REDIS_URL`, run `uv run alembic upgrade head`, and run `uv run pytest tests/integration`.
 
-For database integration tests, start disposable PostgreSQL with pgvector and a Redis broker, apply `uv run alembic upgrade head` with `DATABASE_URL` and `REDIS_URL` set, then run `uv run pytest tests/integration`. CI sets this up automatically.
+---
 
-Read `AGENT.md` before contributing. The design, configuration, tests, and sprint plan are in `docs/`.
+## Deployment (Vercel + Aiven + Redis)
 
-### Frontend walkthrough
+`vercel.json` routes both the React frontend and FastAPI backend on the same domain.
 
-Open the public homepage to explore how checks, incidents, and notifications work. Use the theme selector for System, Light, or Dark appearance. After email verification or sign-in, the dashboard groups fleet totals above a failing-first monitor list. Open a monitor to inspect recorded checks, HTTP results, latency, and configuration. Open an incident to follow its notification and recovery history.
+1. Set `DATABASE_URL` (`postgresql+psycopg://...`), `REDIS_URL`, `ENCRYPTION_KEY`, `JWT_SECRET_KEY` (32+ chars), and `FRONTEND_URL` in Vercel Production environment variables.
+2. Apply migrations before promoting a release: `uv run alembic upgrade head`.
+3. Deploy:
+   ```powershell
+   npx vercel login
+   npx vercel link
+   npx vercel deploy --prod
+   ```
+4. Verify `/health`, then sign up or sign in at `/login`.
 
-The public demo uses labeled sample endpoints. Inside the workspace, Fleet analysis summarizes the latest recorded response per active endpoint. On a monitor, select the last 5, 10, or 20 checks to inspect observed results. Median and nearest-rank P95 exclude checks with no measured response time.
-
-See the [PulseWatch frontend audit](docs/engineering/PULSEWATCH_UI.md) for the responsive and accessibility changes, analytics definitions, and performance budgets.
+For Gmail verification and incident emails, see [docs/engineering/CONFIG.md](docs/engineering/CONFIG.md#gmail-delivery-on-vercel). For full architecture, API contracts, and UI guidelines, check `docs/`.
