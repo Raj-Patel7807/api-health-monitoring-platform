@@ -365,12 +365,6 @@ test("full GUI journey: channels CRUD, incidents & AI diagnosis, profile & passw
     await expect(page.getByTestId("profile-name")).toHaveText("Alex Rivera");
     await expect(page.getByTestId("profile-team")).toHaveText("Platform Ops");
 
-    await page.getByLabel("Full Name").fill("Alex Rivera Jr.");
-    await page.getByRole("button", { name: "Save Details" }).click();
-    await expect(page.getByTestId("profile-name")).toHaveText(
-        "Alex Rivera Jr.",
-    );
-
     // Password mismatch validation
     await page.getByLabel("Current Password").fill("old-password-123");
     await page

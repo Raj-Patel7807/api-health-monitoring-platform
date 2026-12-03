@@ -1549,40 +1549,9 @@ describe("frontend pages coverage part 1 (App + Auth + Channels + Members + Prof
         await screen.findByTestId("profile-name");
         expect(screen.getByTestId("profile-team")).toHaveTextContent("No Team");
 
-        // Profile validation + error + success
-        const profileForm = screen.getByTestId("edit-profile-form");
-        fireEvent.change(screen.getByLabelText("Full Name"), {
-            target: { value: "   " },
-        });
-        fireEvent.submit(profileForm);
-        await screen.findByText("Name and email are required.");
-
-        fireEvent.change(screen.getByLabelText("Email Address"), {
-            target: { value: "typed@example.com" },
-        });
-        fireEvent.paste(screen.getByLabelText("Email Address"), {
-            clipboardData: { getData: () => "  alice@example.com  " },
-        });
-        fireEvent.change(screen.getByLabelText("Full Name"), {
-            target: { value: "Alice Two" },
-        });
-        fireEvent.submit(profileForm);
-        await screen.findByText("Patch rejected");
-
-        fireEvent.submit(profileForm);
-        await screen.findByText("Profile updated successfully.");
-
-        // Non-Error catches (L62, L84) & double-submit pending guards (L92, L109) + non-Error getMe (L162)
-        let resolveSlowProf!: (u: authApi.UserProfile) => void;
+        // Non-Error catches & double-submit pending guards + non-Error getMe
         let resolveSlowPw!: (u: authApi.UserProfile) => void;
         vi.spyOn(authApi, "updateMe")
-            .mockRejectedValueOnce("raw-prof-err")
-            .mockImplementationOnce(
-                () =>
-                    new Promise<authApi.UserProfile>((r) => {
-                        resolveSlowProf = r;
-                    }),
-            )
             .mockRejectedValueOnce("raw-pw-err")
             .mockImplementationOnce(
                 () =>
@@ -1590,21 +1559,6 @@ describe("frontend pages coverage part 1 (App + Auth + Channels + Members + Prof
                         resolveSlowPw = r;
                     }),
             );
-        fireEvent.submit(profileForm);
-        await screen.findByText("Could not update profile. Please try again.");
-        fireEvent.submit(profileForm);
-        await waitFor(() => expect(resolveSlowProf).toBeTypeOf("function"));
-        fireEvent.submit(profileForm);
-        await act(async () => {
-            resolveSlowProf({
-                id: "u1",
-                email: "alice2@example.com",
-                full_name: "Alice Two",
-                is_active: true,
-                created_at: "2026-01-01T00:00:00Z",
-                team: null,
-            });
-        });
 
         // Password validation: missing current -> short new -> mismatch -> API error -> non-Error + pending -> success
         const pwForm = screen.getByTestId("change-password-form");

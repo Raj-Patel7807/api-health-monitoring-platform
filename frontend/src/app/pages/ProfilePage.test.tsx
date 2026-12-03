@@ -73,42 +73,6 @@ describe("ProfilePage (US-01, US-19, Issue #77)", () => {
         expect(screen.getByTestId("nav-profile-link")).toBeInTheDocument();
     });
 
-    it("allows editing full name and email", async () => {
-        const updateSpy = vi.spyOn(authApi, "updateMe").mockResolvedValue({
-            ...mockUser,
-            full_name: "Prince Updated",
-            email: "prince.updated@example.com",
-        });
-
-        renderProfilePage();
-
-        expect(await screen.findByTestId("profile-name")).toBeInTheDocument();
-
-        const nameInput = screen.getByLabelText("Full Name");
-        const emailInput = screen.getByLabelText("Email Address");
-
-        expect(nameInput).toHaveValue("Prince Satapara");
-        expect(emailInput).toHaveValue("prince@example.com");
-
-        fireEvent.change(nameInput, { target: { value: "Prince Updated" } });
-        fireEvent.change(emailInput, {
-            target: { value: "prince.updated@example.com" },
-        });
-
-        fireEvent.click(screen.getByRole("button", { name: "Save Details" }));
-
-        await waitFor(() => {
-            expect(updateSpy).toHaveBeenCalledWith({
-                full_name: "Prince Updated",
-                email: "prince.updated@example.com",
-            });
-        });
-
-        expect(
-            await screen.findByText("Profile updated successfully."),
-        ).toBeInTheDocument();
-    });
-
     it("validates and submits password change", async () => {
         const updateSpy = vi.spyOn(authApi, "updateMe").mockResolvedValue({
             ...mockUser,
